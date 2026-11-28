@@ -262,7 +262,7 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
 
     def _code_page(next_path: str, lang: str = i18n.DEFAULT, endpoint: str = "/login/plex/code",
                    go_key: str = "code.go", link_url: str = "https://plex.tv/link",
-                   link_text: str = "plex.tv/link") -> HTMLResponse:
+                   link_text: str = "plex.tv/link", digits: int = 4) -> HTMLResponse:
         """Sign in with a short code entered elsewhere (no typing on the TV itself): by default the Plex one,
         typed at plex.tv/link; `endpoint` serves POST (new code) and GET <endpoint>/<id> (poll)."""
         def js(key):
@@ -271,13 +271,14 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
         def tx(key):
             return html.escape(i18n.page_text(lang, key))
 
+        blank = json.dumps("·" * digits, ensure_ascii=False)
         nxt = json.dumps(next_path).replace("<", "\\u003c")
         ep = json.dumps(endpoint).replace("<", "\\u003c")
         script = (
-            f"const NEXT={nxt},EP={ep};const codeEl=document.getElementById('code'),msg=document.getElementById('msg'),"
+            f"const NEXT={nxt},EP={ep},BLANK={blank};const codeEl=document.getElementById('code'),msg=document.getElementById('msg'),"
             "again=document.getElementById('again');let timer=null;"
             "function fail(t){msg.textContent=t;again.hidden=false;again.focus();}"
-            "async function start(){clearTimeout(timer);again.hidden=true;codeEl.textContent='····';"
+            "async function start(){clearTimeout(timer);again.hidden=true;codeEl.textContent=BLANK;"
             f"msg.textContent={js('code.getting')};"
             "try{const r=await fetch(EP+'?next='+encodeURIComponent(NEXT),{method:'POST',credentials:'same-origin'});"
             f"const d=await r.json();if(!r.ok)return fail(d.detail||{js('code.cantGet')});"
@@ -287,7 +288,7 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
             "const r=await fetch(EP+'/'+encodeURIComponent(id),{credentials:'same-origin'});const d=await r.json();"
             f"if(d.status==='ok'){{msg.textContent={js('code.signedIn')};location.replace(d.next||'/');return;}}"
             "if(d.status==='pending'){poll(id);return;}"
-            "codeEl.textContent='····';"
+            "codeEl.textContent=BLANK;"
             f"fail(d.status==='expired'?{js('code.expired')}:(d.detail||{js('code.failed')}));"
             "}catch(e){poll(id);}},2000);}"
             "again.onclick=start;start();")
@@ -302,7 +303,7 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
             "color:#f5b942;margin:16px 0}</style><main>"
             f"<h1>{tx('code.title')}</h1>"
             f"<p>{html.escape(i18n.page_text(lang, go_key, link='{link}')).replace('{link}', link)}</p>"
-            "<p id=code aria-live=polite>····</p><p id=msg role=status></p>"
+            f"<p id=code aria-live=polite>{'·' * digits}</p><p id=msg role=status></p>"
             "<p><button id=again type=button hidden style='min-width:240px;padding:14px 22px;border:0;border-radius:12px;"
             f"background:#f5b942;color:#14122b;font:700 18px system-ui;cursor:pointer'>{tx('code.again')}</button></p>"
             f"<p><a href='/login?next={html.escape(quote(next_path, safe=''))}'>{tx('code.other')}</a></p></main>"
@@ -338,7 +339,7 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
             return await call_next(request)
         if st.plex_login is None and st.jellyfin_login is None and not _oidc_ready(st):
             if cfg.media_server != "plex" and not cfg.oidc_issuer:
-                return JSONResponse({"detail": "Login is not configured (set MOVIENIGHT_LOGIN=jellyfin, or"
+                return JSONResponse({"detail": "Login is not configured (set MOVIENIGHT_JELLYFIN_URL, or"
                                                " MOVIENIGHT_OIDC_ISSUER and MOVIENIGHT_OIDC_CLIENT_ID, or"
                                                " MOVIENIGHT_LOGIN=none)"}, status_code=503)
             return JSONResponse({"detail": "Login is not configured yet (MOVIENIGHT_OIDC_CLIENT_ID)"}, status_code=503)
@@ -527,9 +528,9 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
         url = st.jellyfin_login.approve_url
         if url is None:                  # the server URL is internal (e.g. http://jellyfin:8096): no link to it
             return _code_page(auth.safe_next(next), i18n.request_lang(request), endpoint="/login/jellyfin/code",
-                              go_key="code.goJellyfinApp")
+                              go_key="code.goJellyfinApp", digits=6)
         return _code_page(auth.safe_next(next), i18n.request_lang(request), endpoint="/login/jellyfin/code",
-                          go_key="code.goJellyfin", link_url=url, link_text=url.split("://", 1)[-1])
+                          go_key="code.goJellyfin", link_url=url, link_text=url.split("://", 1)[-1], digits=6)
 
     @app.post("/login/jellyfin/code", include_in_schema=False)
     async def login_jellyfin_code(request: Request, next: str = "/"):

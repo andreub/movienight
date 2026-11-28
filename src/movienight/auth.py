@@ -26,6 +26,8 @@ from dataclasses import dataclass
 import httpx
 import jwt
 
+from .config import login_key
+
 SESSION_COOKIE = "movienight_session"
 SESSION_DAYS = 30
 PENDING_SECONDS = 900
@@ -346,7 +348,7 @@ class JellyfinLogin:
         self.base = base.rstrip("/")
         self.public_url = public_url.rstrip("/")             # MOVIENIGHT_JELLYFIN_PUBLIC_URL, for the link only
         self.http = http
-        self.allowed = {a[:NAME_MAX] for a in allowed}       # names are compared as the session keeps them
+        self.allowed = {login_key(a)[:NAME_MAX] for a in allowed}       # names are compared as the session keeps them
         self.jf = jf_api
         self._codes: dict[str, dict] = {}                    # handle -> secret, device, nonce, next, expires
         self._code_starts: list[float] = []
@@ -359,12 +361,14 @@ class JellyfinLogin:
         if self.public_url:
             return self.public_url + "/web/#/quickconnect"
         host = (urllib.parse.urlsplit(self.base).hostname or "").lower()
-        if host == "localhost" or host.startswith("127.") or host == "::1" or "." not in host and ":" not in host:
+        if (host in ("localhost", "0.0.0.0", "::", "::1", "host.docker.internal") or host.startswith("127.")
+                or host.endswith((".internal", ".local", ".localhost", ".svc", ".cluster.local"))
+                or "." not in host and ":" not in host):
             return None
         return self.base + "/web/#/quickconnect"
 
     def allows(self, user_id: str, name: str) -> bool:
-        return bool({user_id.lower(), name[:NAME_MAX].lower()} & self.allowed)
+        return bool({login_key(user_id), name[:NAME_MAX].lower()} & self.allowed)
 
     def _take_start(self, client: str) -> None:
         now = time.time()
@@ -433,9 +437,15 @@ class JellyfinLogin:
         except self.jf.AuthError as e:                       # a definite no: the code is done
             self._codes.pop(handle, None)
             raise LoginError("Jellyfin did not confirm the sign-in. Try again.") from e
-        except (httpx.TransportError, httpx.HTTPStatusError) as e:   # keep the approval: the next poll retries
-            log.warning("Jellyfin Quick Connect sign-in failed (%s); will retry", type(e).__name__)
-            return None
+        except httpx.HTTPStatusError as e:                   # the server answered with an error: nothing issued
+            log.warning("Jellyfin Quick Connect sign-in failed (HTTP %s); will retry", e.response.status_code)
+            return None                                      # keep the approval: the next poll retries
+        except httpx.TransportError as e:
+            # No answer: the server may have issued a token and used the secret up, so a retry would only get a
+            # 404. End the code with an honest message (that token stays under Dashboard > Devices).
+            self._codes.pop(handle, None)
+            log.warning("Jellyfin Quick Connect sign-in got no answer (%s); the code is done", type(e).__name__)
+            raise LoginError("Jellyfin did not answer while signing you in. Try again with a new code.") from e
         self._codes.pop(handle, None)                        # single use
         try:
             await self.jf.logout(self.http, self.base, item["device"], user["token"])

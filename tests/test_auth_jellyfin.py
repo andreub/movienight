@@ -266,7 +266,7 @@ def test_a_passing_error_while_waiting_keeps_the_code(tmp_path, monkeypatch, fai
         assert client.get(f"/login/jellyfin/code/{d['id']}").json()["status"] == "ok"
 
 
-@pytest.mark.parametrize("failure", [502, httpx.ReadTimeout])
+@pytest.mark.parametrize("failure", [502, 503])
 def test_an_approval_survives_a_failed_exchange(tmp_path, monkeypatch, failure):
     client, fake, _ = make(tmp_path, monkeypatch)
     with client:
@@ -332,3 +332,43 @@ def test_code_page_links_to_the_public_url(tmp_path, monkeypatch):
         fake.approve()
         assert client.get(f"/login/jellyfin/code/{d['id']}").json()["status"] == "ok"
         assert {r.url.host for r in fake.calls} == {"jf.example.test"}
+
+
+
+@pytest.mark.parametrize("failure", [httpx.ReadTimeout, httpx.ConnectError])
+def test_no_answer_during_the_exchange_ends_the_code_with_a_clear_error(tmp_path, monkeypatch, failure):
+    client, fake, _ = make(tmp_path, monkeypatch)
+    with client:
+        d = start_code(client)
+        fake.approve()
+        fake.sign_in_failures = [failure]
+        r = client.get(f"/login/jellyfin/code/{d['id']}")
+        assert r.status_code == 403 and r.json()["status"] == "denied"
+        assert "new code" in r.json()["detail"] and "expired" not in r.json()["detail"]
+        assert client.get(f"/login/jellyfin/code/{d['id']}").status_code == 410
+
+
+@pytest.mark.parametrize("base", [
+    "http://0.0.0.0:8096", "http://host.docker.internal:8096", "http://jf.internal:8096",
+    "http://nas.local:8096", "http://jellyfin.media.svc.cluster.local:8096", "http://jellyfin.media.svc:8096",
+])
+def test_more_internal_hosts_have_no_approve_link(base):
+    assert auth.JellyfinLogin(base, None, set(), None).approve_url is None
+
+
+def test_allowed_ids_match_with_or_without_dashes():
+    from movienight.config import login_key
+    dashed = "3F2504E0-4F89-11D3-9A0C-0305E82C3301"
+    plain = "3f2504e04f8911d39a0c0305e82c3301"
+    assert login_key(dashed) == plain and login_key("Some-Name") == "some-name"
+    cfg = Config(jellyfin_allowed_users=f"{dashed}, Viewer")
+    assert cfg.jellyfin_login_users == {plain, "viewer"}
+    login = auth.JellyfinLogin(BASE, None, cfg.jellyfin_login_users, None)
+    assert login.allows(plain, "x") and login.allows(dashed, "x") and login.allows("zz", "viewer")
+    assert not login.allows("3f2504e04f8911d39a0c0305e82c3302", "other")
+
+
+def test_code_page_placeholder_has_six_digits_for_jellyfin(tmp_path, monkeypatch):
+    client, _, _ = make(tmp_path, monkeypatch)
+    with client:
+        assert 'BLANK="······"' in client.get("/login/jellyfin").text

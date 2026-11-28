@@ -43,7 +43,7 @@ network.
 - 📺 **Play on your TV**: Google Cast to Chromecasts and Android TVs (Plex), or any open Jellyfin app (Jellyfin).
 - 🤖 **Android TV app**: a separate app loads this UI; D-pad navigation built in.
 - 💬 **AI chat** (optional): ask for "something like..." and get films from your library (Anthropic or any OpenAI-compatible endpoint).
-- 🔐 **Login options**: Plex, OpenID Connect (PKCE) or none.
+- 🔐 **Login options**: Plex, Jellyfin Quick Connect, OpenID Connect (PKCE) or none.
 - 🚀 **Automatic releases and preview deploys**: versioned multi-arch images, DB backup before every deploy, branch/PR previews.
 - 🪶 **Light stack**: FastAPI + SQLite, a vanilla JS frontend with no build step, a hardened non-root read-only container.
 
@@ -479,12 +479,14 @@ code to enter at plex.tv/link on a phone that is already signed in to Plex (same
 With Jellyfin the default is "Sign in with Jellyfin (Quick Connect)" (`MOVIENIGHT_LOGIN=jellyfin`): MovieNight
 shows a 6-digit code, you enter it in a Jellyfin app where you are already signed in (Settings › Quick
 Connect, or the link to `/web/#/quickconnect` on `MOVIENIGHT_JELLYFIN_PUBLIC_URL`, else on
-`MOVIENIGHT_JELLYFIN_URL` unless that one is internal, like `localhost` or a compose service name), and the
-page signs in by itself. Only
+`MOVIENIGHT_JELLYFIN_URL` unless that one is internal, like `localhost`, a compose service name, `host.docker.internal` or a `.local` / `.internal` name), and the
+page signs in by itself. This also works on a TV or in the Android TV app: the code is shown on screen and you
+approve it from a phone or another signed-in Jellyfin app, with no typing on the TV. Only
 `MOVIENIGHT_JELLYFIN_USER` gets in, unless `MOVIENIGHT_JELLYFIN_ALLOWED_USERS` lists other user names or
-ids. Quick Connect must be on in the Jellyfin dashboard (General › Quick Connect). Each sign-in uses its
+ids (an id with or without dashes). Quick Connect must be on in the Jellyfin dashboard (General › Quick Connect). Each sign-in uses its
 own Jellyfin device, and MovieNight signs that device out as soon as it knows who you are: nothing is
-left under Dashboard › Devices and the library's own session is not touched. `MOVIENIGHT_LOGIN=oidc`
+left under Dashboard › Devices (only if Jellyfin does not answer while the sign-in completes can a device
+remain there; the page then asks for a new code) and the library's own session is not touched. `MOVIENIGHT_LOGIN=oidc`
 leaves only OIDC (below), and `MOVIENIGHT_LOGIN=none` turns login off (private network only). Without
 `MOVIENIGHT_JELLYFIN_URL` the Jellyfin login cannot run, and with no other login the app answers 503
 instead of running open; `MOVIENIGHT_LOGIN=plex` with Jellyfin (or `jellyfin` with Plex) stops the app at

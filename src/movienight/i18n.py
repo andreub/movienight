@@ -161,7 +161,7 @@ PAGES = {
         "signin.with": "Sign in with {name}",
         "signin.text": "Sign in to pick tonight's film.",
         "notConfigured": "Login not configured",
-        "notConfigured.oidc": "Set MOVIENIGHT_LOGIN=jellyfin, or MOVIENIGHT_OIDC_ISSUER and MOVIENIGHT_OIDC_CLIENT_ID (or MOVIENIGHT_LOGIN=none), and restart.",
+        "notConfigured.oidc": "Set MOVIENIGHT_JELLYFIN_URL (Jellyfin Quick Connect sign-in), or MOVIENIGHT_OIDC_ISSUER and MOVIENIGHT_OIDC_CLIENT_ID (or MOVIENIGHT_LOGIN=none), and restart.",
         "notConfigured.client": "Set MOVIENIGHT_OIDC_CLIENT_ID and restart.",
         "unavailable": "Sign-in unavailable",
         "unavailable.provider": "The login provider could not be reached. Try again in a moment.",
@@ -197,7 +197,7 @@ PAGES = {
         "signin.with": "Entrar con {name}",
         "signin.text": "Inicia sesión para elegir la peli de esta noche.",
         "notConfigured": "Inicio de sesión sin configurar",
-        "notConfigured.oidc": "Define MOVIENIGHT_LOGIN=jellyfin, o MOVIENIGHT_OIDC_ISSUER y MOVIENIGHT_OIDC_CLIENT_ID (o MOVIENIGHT_LOGIN=none), y reinicia.",
+        "notConfigured.oidc": "Define MOVIENIGHT_JELLYFIN_URL (entrada con Conexión rápida de Jellyfin), o MOVIENIGHT_OIDC_ISSUER y MOVIENIGHT_OIDC_CLIENT_ID (o MOVIENIGHT_LOGIN=none), y reinicia.",
         "notConfigured.client": "Define MOVIENIGHT_OIDC_CLIENT_ID y reinicia.",
         "unavailable": "No se puede iniciar sesión",
         "unavailable.provider": "No se ha podido contactar con el proveedor de inicio de sesión. Prueba de nuevo en un momento.",
@@ -248,6 +248,8 @@ LOGIN_ERRORS = {
         "This MovieNight belongs to another Plex account": "Este MovieNight pertenece a otra cuenta de Plex",
         "Quick Connect is turned off on the Jellyfin server":
             "La conexión rápida está desactivada en el servidor de Jellyfin",
+        "Jellyfin did not answer while signing you in. Try again with a new code.":
+            "Jellyfin no ha respondido al iniciar tu sesión. Prueba de nuevo con un código nuevo.",
         "Jellyfin did not confirm the sign-in. Try again.":
             "Jellyfin no ha confirmado el inicio de sesión. Prueba de nuevo.",
         "This Jellyfin user is not allowed to use MovieNight":

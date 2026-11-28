@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -18,6 +19,16 @@ def _seconds(value: str | None, default: float) -> float:
         return max(float(value), 0.0) if (value or "").strip() else default
     except ValueError:
         return default
+
+
+_GUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def login_key(value: str) -> str:
+    """A user name or id as compared by the login allow-list: lower-cased, and an id written as a GUID with
+    dashes becomes the 32 hex digits Jellyfin itself returns."""
+    v = value.strip().lower()
+    return v.replace("-", "") if _GUID.fullmatch(v) else v
 
 
 @dataclass(frozen=True)
@@ -95,7 +106,7 @@ class Config:
     def jellyfin_login_users(self) -> set[str]:
         """Who the Jellyfin login lets in: user names or ids, lower-cased."""
         names = self.jellyfin_allowed_users or self.jellyfin_user
-        return {n.strip().lower() for n in names.split(",") if n.strip()}
+        return {login_key(n) for n in names.split(",") if n.strip()}
 
     @property
     def seerr_configured(self) -> bool:
