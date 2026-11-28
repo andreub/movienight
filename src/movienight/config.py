@@ -77,8 +77,8 @@ class Config:
 
     @property
     def login_required(self) -> bool:
-        """Whether the app must refuse to run open. With Jellyfin the login is opt-in (MOVIENIGHT_LOGIN=jellyfin
-        or OIDC), so unless MOVIENIGHT_LOGIN=none says otherwise a missing login setup means 503, never open."""
+        """Whether the app must refuse to run open. With Jellyfin, unless MOVIENIGHT_LOGIN=none says otherwise,
+        a login that cannot run (no MOVIENIGHT_JELLYFIN_URL, OIDC without a client id) means 503, never open."""
         if self.login_methods:
             return True
         return self.media_server != "plex" and "none" not in self._asked
@@ -126,8 +126,8 @@ class Config:
             tmdb_token=(env.get("MOVIENIGHT_TMDB_TOKEN") or "").strip(),
             plex_token=(env.get("MOVIENIGHT_PLEX_TOKEN") or "").strip(),
             sync_hours=hours,
-            # Plex: sign in with Plex by default. Jellyfin: opt in (MOVIENIGHT_LOGIN=jellyfin, OIDC or none).
-            login=(env.get("MOVIENIGHT_LOGIN") or ("plex" if media == "plex" else "")).strip().lower(),
+            # The media server's own sign-in by default: Plex PIN, or Jellyfin Quick Connect.
+            login=(env.get("MOVIENIGHT_LOGIN") or media).strip().lower(),
             plex_owner=(env.get("MOVIENIGHT_PLEX_OWNER") or "").strip(),
             oidc_name=(env.get("MOVIENIGHT_OIDC_NAME") or "Single sign-on").strip()[:40],
             oidc_issuer=(env.get("MOVIENIGHT_OIDC_ISSUER") or "").strip(),

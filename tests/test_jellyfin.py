@@ -456,9 +456,15 @@ def test_unknown_media_server(monkeypatch):
     with pytest.raises(ValueError, match="MOVIENIGHT_MEDIA_SERVER must be one of plex, jellyfin"):
         Config.from_env()
     monkeypatch.setenv("MOVIENIGHT_MEDIA_SERVER", "Jellyfin")
-    monkeypatch.delenv("MOVIENIGHT_LOGIN", raising=False)
+    for k in ("MOVIENIGHT_LOGIN", "MOVIENIGHT_JELLYFIN_URL", "MOVIENIGHT_OIDC_ISSUER"):
+        monkeypatch.delenv(k, raising=False)
     cfg = Config.from_env()
-    assert cfg.media_server == "jellyfin" and cfg.login == "" and cfg.login_required
+    assert cfg.media_server == "jellyfin" and cfg.login == "jellyfin" and cfg.login_required
+    assert cfg.login_methods == set()                           # no MOVIENIGHT_JELLYFIN_URL: 503, never open
+    monkeypatch.setenv("MOVIENIGHT_JELLYFIN_URL", "https://jf.example.test")
+    assert Config.from_env().login_methods == {"jellyfin"}      # Quick Connect sign-in by default
+    monkeypatch.setenv("MOVIENIGHT_LOGIN", "none")
+    assert not Config.from_env().login_required
 
 
 def test_password_not_in_config_repr():
