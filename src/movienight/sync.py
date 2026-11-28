@@ -281,6 +281,31 @@ class SyncManager:
             conn.close()
         self.engine.invalidate()
 
+    async def renew_jellyfin_token(self, server_id: str) -> str | None:
+        """Sign in again after the server rejected the stored token outside a sync (remote play). Stores and
+        returns the new token, or None when that is not possible (other server, bad credentials, unreachable)."""
+        cfg = self.cfg
+        if not cfg.jellyfin_configured:
+            return None
+        base = cfg.jellyfin_url.rstrip("/")
+        conn = connect(cfg.db_path)
+        try:
+            row = conn.execute("SELECT id FROM media_servers WHERE id=? AND base_url=?", (server_id, base)).fetchone()
+            if row is None:
+                return None
+            a = await jellyfin.authenticate(self.http, base, client_id(conn), cfg.jellyfin_user, cfg.jellyfin_password)
+            if jellyfin.server_key(a["server_id"]) != server_id:
+                return None
+            conn.execute("UPDATE media_servers SET access_token=? WHERE id=?", (a["token"], server_id))
+            set_meta(conn, "jellyfin_user_id", a["user_id"])
+            conn.commit()
+            return a["token"]
+        except (jellyfin.AuthError, httpx.HTTPError) as e:
+            log.warning("jellyfin sign-in failed: %s", safe_error(e))
+            return None
+        finally:
+            conn.close()
+
     @staticmethod
     def _store_jellyfin_server(conn, server_id: str, name: str, base: str, token: str) -> None:
         """One row for the Jellyfin server; rows of any other server (another URL or ServerId) go."""

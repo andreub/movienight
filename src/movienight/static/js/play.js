@@ -8,6 +8,7 @@ import { t } from './i18n.js';
 
 const RES = { '4k': '4K', 1080: '1080p', 720: '720p', sd: 'SD' };
 const LAST_KEY = 'movienight.lastPlayer';
+const JELLYFIN_PLAYERS_MAX_AGE = 15000;   // Jellyfin apps open and close: refetch the list after 15 s
 
 function lastPlayer() {
   try { return localStorage.getItem(LAST_KEY) || ''; } catch { return ''; }
@@ -47,7 +48,7 @@ export function playControl(movie, cls = '') {
   // In the TV app we are the TV: Play opens the film in the Plex app, never a cast menu.
   if (TV_APP) return holder;
   // Players are looked up lazily, once per page load; until (or unless) some exist the plain control stays.
-  getPlayers().then((players) => {
+  getPlayers(serverName() === 'Jellyfin' ? { maxAge: JELLYFIN_PLAYERS_MAX_AGE } : undefined).then((players) => {
     if (players.length && sources.some((s) => s.rating_key)) holder.replaceChildren(playerMenu(movie, sources, players, cls));
   });
   return holder;
@@ -87,11 +88,14 @@ function playerMenu(movie, sources, players, cls) {
     busy = true;
     say(t('play.starting', { player: player.name }));
     try {
-      await api.play(player.id, source.server_id, source.rating_key);
+      const res = await api.play(player.id, source.server_id, source.rating_key);
       rememberPlayer(player.id);
-      say(t('play.playing', { player: player.name }));
+      // Jellyfin answers "sent" when the app has not confirmed playback yet (Plex never does).
+      say(t(res?.status === 'sent' ? 'play.sent' : 'play.playing', { player: player.name }));
     } catch (e) {
-      say(e.status === 502 ? t('play.unreachable', { player: player.name }) : t('play.failed', { player: player.name }));
+      // A Jellyfin 502 means the app did not take the command (closed or in the background), not a network problem.
+      const unreachable = serverName() === 'Jellyfin' ? 'play.openApp' : 'play.unreachable';
+      say(e.status === 502 ? t(unreachable, { player: player.name }) : t('play.failed', { player: player.name }));
     }
     setTimeout(() => { busy = false; button.replaceChildren(...label()); }, 4000);
   }

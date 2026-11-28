@@ -416,6 +416,9 @@ network discovery or extra ports are needed: the app talks to Jellyfin only.
 - An app left in the background can stay connected but stop accepting commands (seen on Samsung TVs):
   it then disappears from the menu until it is reopened.
 - A server with a cinema-intros plugin plays its preroll first, then the film.
+- When the app has not confirmed within a few seconds (a TV app waking up can be slow), the button says
+  "Sent to <name>" instead of "Playing on <name>": the server delivered the command and the film usually
+  starts shortly after. If the app turns the command down, the button asks you to open Jellyfin there.
 
 Android TV: a separate app (repo movienight-androidtv) loads this UI; the UI detects the `MovieNightTV` user
 agent and enables D-pad navigation (arrow keys move focus to the nearest control, Enter opens it, a larger focus

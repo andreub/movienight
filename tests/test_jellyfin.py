@@ -624,11 +624,65 @@ def test_play_refuses_unknown_films_and_players(jf_play):
     assert not [r for r in c.fake.calls if r.method == "POST"]                        # not an open proxy
 
 
-def test_play_reports_502_when_the_app_does_not_start(jf_play):
+def test_play_unconfirmed_is_sent_not_an_error(jf_play):
+    """The server took PlayNow but the app has not reported the new item yet (a cold TV app): 202 "sent"."""
     c = jf_play
     c.fake.play_starts = False
     r = c.post("/api/play", json=play_body())
-    assert r.status_code == 502 and r.json()["code"] == "play.unreachable"
+    assert r.status_code == 202 and r.json() == {"status": "sent"}
+
+
+def test_play_ignored_while_something_else_plays_is_not_confirmed(jf_play):
+    c = jf_play
+    c.fake.sessions[0]["NowPlayingItem"] = {"Id": "old-film"}     # already playing; the app ignores PlayNow
+    c.fake.play_starts = False
+    assert c.post("/api/play", json=play_body()).status_code == 202
+    c.fake.play_starts = True                                       # now it switches to the preroll
+    assert c.post("/api/play", json=play_body()).status_code == 204
+
+
+def test_started_detects_a_new_item_or_a_restart():
+    assert jellyfin._started(None, ("a1", 0))
+    assert jellyfin._started(("old", 5_000), ("preroll", 0))
+    assert jellyfin._started(("a1", 9_000_000), ("a1", 10_000))        # same film, restarted
+    assert not jellyfin._started(("a1", 10_000), ("a1", 9_000_000))    # same film, still running
+    assert not jellyfin._started(("a1", 0), None)
+
+
+def test_play_reports_502_when_the_app_refuses(jf_play):
+    c = jf_play
+    c.fake.play_status = 500
+    r = c.post("/api/play", json=play_body())
+    assert r.status_code == 502 and r.json()["code"] == "play.openApp"
     assert r.json()["params"] == {"name": "Samsung Smart TV"}
-    c.fake.play_status, c.fake.play_starts = 500, True
-    assert c.post("/api/play", json=play_body()).status_code == 502
+
+
+def test_one_player_per_device_using_its_latest_session(jf_play):
+    c = jf_play
+    c.fake.sessions[0]["LastActivityDate"] = "2026-11-28T18:10:04.8151203Z"
+    c.fake.sessions.append({**jf_session("s-tv-new", "dev-tv"), "LastActivityDate": "2026-11-28T18:15:52.0000000Z"})
+    assert [p["id"] for p in c.get("/api/players").json()] == ["dev-web", "dev-tv"]
+    assert c.post("/api/play", json=play_body()).status_code == 204
+    assert [r.url.path for r in c.fake.calls if r.method == "POST"] == ["/Sessions/s-tv-new/Playing"]
+
+
+def test_players_use_the_configured_server_not_a_leftover_row(jf_play):
+    c = jf_play
+    with db.session(c.cfg.db_path) as conn:      # a row from a previous server, sorted first
+        conn.execute("INSERT INTO media_servers(id,name,owned,reachable,base_url,access_token)"
+                     " VALUES('jf:0000','Old',0,1,'https://old.example.test','OLD-TOKEN')")
+    assert len(c.get("/api/players").json()) == 2          # FakeJellyfin fails on any other host
+    r = c.post("/api/play", json={**play_body(), "server_id": "jf:0000"})
+    assert r.status_code == 404 and not [q for q in c.fake.calls if q.url.host != "jf.example.test"]
+
+
+def test_expired_token_signs_in_again_once(jf_play):
+    c = jf_play
+    c.fake.tokens.clear()                                    # the server revoked the stored token
+    assert len(c.get("/api/players").json()) == 2
+    assert c.fake.logins == 2
+    c.fake.tokens.clear()
+    assert c.post("/api/play", json=play_body()).status_code == 204
+    assert c.fake.logins == 3
+    with db.session(c.cfg.db_path) as conn:
+        assert conn.execute("SELECT access_token FROM media_servers WHERE id LIKE 'jf:%'").fetchone()[0] == "TOKEN-3"

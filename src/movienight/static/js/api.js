@@ -158,9 +158,15 @@ export function getTags() {
 }
 
 // Players the media server can start a film on (Cast TVs for Plex, open Jellyfin apps), fetched once per page load. Any failure means "none".
+// `maxAge` (ms) refetches an older list: Jellyfin apps come and go, Cast TVs do not (they keep the default).
 let playersPromise = null;
-export function getPlayers() {
-  playersPromise ??= api.players().then((r) => (Array.isArray(r) ? r : [])).catch(() => []);
+let playersAt = 0;
+export function getPlayers({ maxAge = Infinity } = {}) {
+  if (playersPromise && Date.now() - playersAt > maxAge) playersPromise = null;
+  if (!playersPromise) {
+    playersAt = Date.now();
+    playersPromise = api.players().then((r) => (Array.isArray(r) ? r : [])).catch(() => []);
+  }
   return playersPromise;
 }
 

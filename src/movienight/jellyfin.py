@@ -19,6 +19,7 @@ import asyncio
 import re
 import time
 from dataclasses import dataclass
+from typing import Literal
 from urllib.parse import quote
 
 import httpx
@@ -26,7 +27,7 @@ import httpx
 API_TIMEOUT = httpx.Timeout(20.0, connect=5.0)
 PLAYED_TIMEOUT = httpx.Timeout(10.0, connect=4.0)
 SESSION_TIMEOUT = httpx.Timeout(8.0, connect=4.0)
-PLAY_CONFIRM_SECONDS = 15.0     # how long to wait for the client to report it is playing
+PLAY_CONFIRM_SECONDS = 8.0      # how long to wait for the client to report the new item (else: "sent")
 PLAY_POLL_SECONDS = 1.0
 PAGE_SIZE = 200
 SERVER_PREFIX = "jf:"          # media_servers.id = "jf:<ServerId>"
@@ -251,17 +252,43 @@ async def _sessions_raw(client: httpx.AsyncClient, base: str, device_id: str, to
 
 async def get_sessions(client: httpx.AsyncClient, base: str, device_id: str, token: str,
                        user_id: str) -> list[Session]:
-    """Clients the user can start a movie on, sorted by name. Raises httpx errors (401 = token gone)."""
-    found = (parse_session(s, device_id) for s in await _sessions_raw(client, base, device_id, token, user_id))
-    return sorted((s for s in found if s), key=lambda s: s.name.lower())
+    """Clients the user can start a movie on, one per device (its most recently active session), sorted by
+    name. Raises httpx errors (401 = token gone)."""
+    raw = await _sessions_raw(client, base, device_id, token, user_id)
+    by_device: dict[str, Session] = {}
+    for s in sorted(raw, key=lambda s: str(s.get("LastActivityDate") or ""), reverse=True):
+        session = parse_session(s, device_id)
+        if session and session.device_id not in by_device:
+            by_device[session.device_id] = session
+    return sorted(by_device.values(), key=lambda s: s.name.lower())
+
+
+def _now_playing(sessions: list[dict], session_id: str) -> tuple[str, int] | None:
+    """(item id, position ticks) the session is playing, or None."""
+    s = next((s for s in sessions if s.get("Id") == session_id), None)
+    item = (s or {}).get("NowPlayingItem") or {}
+    if not item.get("Id"):
+        return None
+    return str(item["Id"]), int(((s or {}).get("PlayState") or {}).get("PositionTicks") or 0)
+
+
+def _started(before: tuple[str, int] | None, after: tuple[str, int] | None) -> bool:
+    """Whether the session is playing something new: another item (a server with cinema intros plays a
+    preroll first), or the same one from an earlier position (it was already playing and restarted)."""
+    if after is None:
+        return False
+    if before is None or after[0] != before[0]:
+        return True
+    return after[1] < before[1]
 
 
 async def play_now(client: httpx.AsyncClient, base: str, device_id: str, token: str, user_id: str,
-                   session: Session, item_id: str) -> bool:
-    """Tell the client to play the movie, then wait until it reports something playing (a server with
-    cinema intros plays a preroll first, so any item counts). False when it never starts. Raises httpx
-    errors from the PlayNow call (404 = session gone)."""
-    r = await client.post(f"{base}/Sessions/{quote(session.id, safe='')}/Playing",
+                   session: Session, item_id: str) -> Literal["playing", "sent"]:
+    """Tell the client to play the movie. "playing" once it reports something new playing; "sent" when the
+    server accepted the command but the client has not confirmed yet (a cold TV app can be slow). Raises httpx
+    errors from the PlayNow call (401 = token gone, 404 = session gone)."""
+    before = _now_playing(await _sessions_raw(client, base, device_id, token, user_id), session.id)
+    r =await client.post(f"{base}/Sessions/{quote(session.id, safe='')}/Playing",
                           params={"playCommand": "PlayNow", "itemIds": item_id},
                           headers=auth_header(device_id, token), timeout=SESSION_TIMEOUT)
     r.raise_for_status()
@@ -272,6 +299,6 @@ async def play_now(client: httpx.AsyncClient, base: str, device_id: str, token: 
             sessions = await _sessions_raw(client, base, device_id, token, user_id)
         except httpx.HTTPError:
             continue
-        if any(s.get("Id") == session.id and s.get("NowPlayingItem") for s in sessions):
-            return True
-    return False
+        if _started(before, _now_playing(sessions, session.id)):
+            return "playing"
+    return "sent"
