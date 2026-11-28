@@ -11,6 +11,7 @@ import secrets
 import sys
 import time
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from functools import partial
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -62,6 +63,16 @@ class PlayBody(BaseModel):
     player_id: str = Field(min_length=1, max_length=200)
     server_id: str = Field(min_length=1, max_length=200)
     rating_key: str = Field(min_length=1, max_length=40)
+
+
+@dataclass(frozen=True, slots=True)
+class JellyfinLogin:
+    """What a remote-play call to one Jellyfin server needs (from media_servers and meta)."""
+    server_id: str
+    base: str
+    token: str
+    device_id: str
+    user_id: str
 
 
 class DismissBody(BaseModel):
@@ -795,14 +806,97 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
         players_cache.update(at=now, items=items)
         return items
 
+    # ---- play on a Jellyfin client: the server's session remote control (any open Jellyfin app that accepts it).
+    # Sessions come and go (an app put in the background stops being controllable): short cache.
+    sessions_cache: dict = {"at": 0.0, "items": []}
+
+    def jellyfin_login(server_id: str | None = None) -> JellyfinLogin | None:
+        """The stored sign-in for `server_id`, or for the configured server (MOVIENIGHT_JELLYFIN_URL)."""
+        c = conn()
+        try:
+            if server_id:
+                row = c.execute("SELECT id, base_url, access_token FROM media_servers"
+                                " WHERE id=? AND id LIKE 'jf:%' AND base_url IS NOT NULL", (server_id,)).fetchone()
+            else:
+                row = c.execute("SELECT id, base_url, access_token FROM media_servers WHERE id LIKE 'jf:%' AND base_url=?",
+                                (cfg.jellyfin_url.rstrip("/"),)).fetchone()
+            user_id, cid = db.get_meta(c, "jellyfin_user_id") or "", db.client_id(c)
+        finally:
+            c.close()
+        if row is None or not row["access_token"] or not user_id:
+            return None
+        return JellyfinLogin(row["id"], row["base_url"], row["access_token"], cid, user_id)
+
+    async def with_jellyfin_token(login: JellyfinLogin, call):
+        """`call(token)`; when the server rejects the token (401), sign in again once and retry."""
+        try:
+            return await call(login.token)
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code != 401:
+                raise
+            token = await sync_mgr().renew_jellyfin_token(login.server_id, login.token)
+            if not token:
+                raise
+            return await call(token)
+
+    async def jellyfin_sessions(login: JellyfinLogin) -> list[jellyfin.Session]:
+        return await with_jellyfin_token(login, lambda token: jellyfin.get_sessions(
+            app.state.http, login.base, login.device_id, token, login.user_id))
+
+    async def jellyfin_players() -> list[dict]:
+        now = time.monotonic()
+        if not (sessions_cache["at"] and now - sessions_cache["at"] < 10):
+            login = jellyfin_login()
+            items: list[jellyfin.Session] = []
+            if login is not None:
+                try:
+                    items = await jellyfin_sessions(login)
+                except (httpx.HTTPError, ValueError) as e:
+                    log.warning("jellyfin sessions lookup failed: %s", safe_error(e))
+            sessions_cache.update(at=now, items=items)
+        return [{"id": s.device_id, "name": s.name, "product": s.product} for s in sessions_cache["items"]]
+
+    async def jellyfin_play(body: PlayBody) -> str:
+        """"playing" or "sent" (accepted by the server, not confirmed by the app yet)."""
+        login = jellyfin_login(body.server_id)
+        c = conn()
+        try:
+            known = c.execute("SELECT 1 FROM media_items WHERE server_id=? AND rating_key=?",
+                              (body.server_id, body.rating_key)).fetchone()
+        finally:
+            c.close()
+        if login is None or known is None:     # only films in our library: not an open proxy
+            raise Problem(404, "play.notOnServer", "Movie not found on that server")
+        # Always a fresh list: the session id behind a device changes when the app reconnects.
+        try:
+            sessions = await jellyfin_sessions(login)
+        except (httpx.HTTPError, ValueError) as e:
+            log.warning("jellyfin sessions lookup failed: %s", safe_error(e))
+            raise Problem(502, "play.serverUnreachable", "Could not reach the Jellyfin server") from None
+        session = next((s for s in sessions if s.device_id == body.player_id), None)
+        if session is None:
+            raise Problem(404, "play.noPlayer", "Player not found")
+        login = jellyfin_login(body.server_id) or login     # the sessions call may have renewed the token
+        try:
+            return await with_jellyfin_token(login, lambda token: jellyfin.play_now(
+                app.state.http, login.base, login.device_id, token, login.user_id, session, body.rating_key))
+        except (httpx.HTTPError, ValueError) as e:
+            log.warning("jellyfin play on %s failed: %s", session.name, safe_error(e))
+            raise Problem(502, "play.openApp", f"Could not start on {session.name}. Open the Jellyfin app there and try again.",
+                          name=session.name) from None
+
     @app.get("/api/players")
     async def players():
+        if cfg.media_server == "jellyfin":
+            return await jellyfin_players()
         return [{"id": p["id"], "name": p["name"], "product": p["product"]} for p in await cast_players()]
 
     @app.post("/api/play", status_code=204)
     async def play(body: PlayBody):
-        if cfg.media_server != "plex":
-            raise Problem(400, "play.plexOnly", "Playing on a player is only available with Plex")
+        if cfg.media_server == "jellyfin":
+            if await jellyfin_play(body) == "sent":
+                return JSONResponse({"status": "sent"}, status_code=202)
+            return Response(status_code=204)
         player = next((p for p in await cast_players() if p["id"] == body.player_id), None)
         if player is None:
             raise Problem(404, "play.noPlayer", "Player not found")

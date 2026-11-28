@@ -1,6 +1,7 @@
 """Jellyfin: sign in with a user name and password (or Quick Connect, for the app login), read the movie
-library, mark items played, fetch images. Mirrors plex.py and returns the same normalised item dict. Tokens and passwords are never
-logged and never put in a URL (they travel in the Authorization header only).
+library, mark items played, fetch images, and start a movie on another Jellyfin client (remote control).
+Mirrors plex.py and returns the same normalised item dict. Tokens and passwords are never logged and never
+put in a URL (they travel in the Authorization header only).
 
 Endpoints (Jellyfin 12.4 API, also present in 10.8-10.11 unless noted):
   GET    /System/Info/Public                      server id, name, version (no auth)
@@ -13,17 +14,26 @@ Endpoints (Jellyfin 12.4 API, also present in 10.8-10.11 unless noted):
   POST   /UserPlayedItems/{itemId}?userId=...     mark played (10.9+); DELETE = unplayed
   POST   /Users/{userId}/PlayedItems/{itemId}     same on 10.8 (kept, obsolete, on newer servers)
   GET    /Items/{itemId}/Images/{Primary|Backdrop}?maxWidth=&maxHeight=&quality=
+  GET    /Sessions?controllableByUserId=...       open clients this user may remote-control
+  POST   /Sessions/{sessionId}/Playing?playCommand=PlayNow&itemIds=...   start a movie there (204 = queued)
   web:   <base>/web/#/details?id=<itemId>&serverId=<serverId>
 """
 from __future__ import annotations
 
+import asyncio
 import re
+import time
+from dataclasses import dataclass
+from typing import Literal
 from urllib.parse import quote
 
 import httpx
 
 API_TIMEOUT = httpx.Timeout(20.0, connect=5.0)
 PLAYED_TIMEOUT = httpx.Timeout(10.0, connect=4.0)
+SESSION_TIMEOUT = httpx.Timeout(8.0, connect=4.0)
+PLAY_CONFIRM_SECONDS = 8.0      # how long to wait for the client to report the new item (else: "sent")
+PLAY_POLL_SECONDS = 1.0
 PAGE_SIZE = 200
 SERVER_PREFIX = "jf:"          # media_servers.id = "jf:<ServerId>"
 FIELDS = ",".join(["ProviderIds", "OriginalTitle", "Overview", "Taglines", "Genres", "People",
@@ -263,3 +273,96 @@ async def fetch_image(client: httpx.AsyncClient, base: str, token: str, device_i
     if r.status_code == 200 and ctype.startswith("image/") and r.content:
         return r.content, ctype.split(";")[0]
     return None
+
+
+# --------------------------------------------------------------------------- remote play
+
+@dataclass(frozen=True, slots=True)
+class Session:
+    """An open Jellyfin client that can be told to play a movie. `device_id` is stable across reconnects
+    (the session `id` is not), so it is the id the web UI sees."""
+    id: str
+    device_id: str
+    name: str
+    product: str
+
+
+def parse_session(s: dict, own_device_id: str) -> Session | None:
+    """A SessionInfoDto -> Session when the client accepts remote commands and plays video, else None.
+    A suspended client (e.g. the Tizen app left in the background) stays listed without those capabilities."""
+    sid, device_id = str(s.get("Id") or ""), str(s.get("DeviceId") or "")
+    if not sid or not device_id or device_id == own_device_id:
+        return None
+    if not s.get("SupportsRemoteControl") or "Video" not in (s.get("PlayableMediaTypes") or []):
+        return None
+    product = str(s.get("Client") or "Jellyfin")
+    return Session(id=sid, device_id=device_id, name=str(s.get("DeviceName") or product), product=product)
+
+
+async def _sessions_raw(client: httpx.AsyncClient, base: str, device_id: str, token: str, user_id: str) -> list[dict]:
+    r = await client.get(base + "/Sessions", params={"controllableByUserId": user_id},
+                         headers=auth_header(device_id, token), timeout=SESSION_TIMEOUT)
+    r.raise_for_status()
+    body = r.json()
+    return body if isinstance(body, list) else []
+
+
+async def get_sessions(client: httpx.AsyncClient, base: str, device_id: str, token: str,
+                       user_id: str) -> list[Session]:
+    """Clients the user can start a movie on, one per device (its most recently active session), sorted by
+    name. Raises httpx errors (401 = token gone)."""
+    raw = await _sessions_raw(client, base, device_id, token, user_id)
+    by_device: dict[str, Session] = {}
+    for s in sorted(raw, key=lambda s: str(s.get("LastActivityDate") or ""), reverse=True):
+        session = parse_session(s, device_id)
+        if session and session.device_id not in by_device:
+            by_device[session.device_id] = session
+    return sorted(by_device.values(), key=lambda s: s.name.lower())
+
+
+def _now_playing(sessions: list[dict], session_id: str) -> tuple[str, int, bool] | None:
+    """(item id, position ticks, paused) the session is playing, or None."""
+    s = next((s for s in sessions if s.get("Id") == session_id), None)
+    item = (s or {}).get("NowPlayingItem") or {}
+    if not item.get("Id"):
+        return None
+    state = (s or {}).get("PlayState") or {}
+    return str(item["Id"]), int(state.get("PositionTicks") or 0), bool(state.get("IsPaused"))
+
+
+def _started(before: tuple[str, int, bool] | None, after: tuple[str, int, bool] | None) -> bool:
+    """Whether the session is playing something new: another item (a server with cinema intros plays a
+    preroll first), the same one from an earlier position (it restarted), or the same one that was paused
+    or still at the very start and is now running."""
+    if after is None:
+        return False
+    if before is None or after[0] != before[0]:
+        return True
+    if after[1] < before[1]:
+        return True
+    return (before[2] or before[1] == 0) and not after[2] and after[1] > before[1]
+
+
+async def play_now(client: httpx.AsyncClient, base: str, device_id: str, token: str, user_id: str,
+                   session: Session, item_id: str) -> Literal["playing", "sent"]:
+    """Tell the client to play the movie. "playing" once it reports something new playing; "sent" when the
+    server accepted the command but the client has not confirmed yet (a cold TV app can be slow). Raises httpx
+    errors from the PlayNow call (401 = token gone, 404 = session gone)."""
+    before = _now_playing(await _sessions_raw(client, base, device_id, token, user_id), session.id)
+    r = await client.post(f"{base}/Sessions/{quote(session.id, safe='')}/Playing",
+                          params={"playCommand": "PlayNow", "itemIds": item_id},
+                          headers=auth_header(device_id, token), timeout=SESSION_TIMEOUT)
+    r.raise_for_status()
+    deadline = time.monotonic() + PLAY_CONFIRM_SECONDS
+    while (left := deadline - time.monotonic()) > 0:
+        await asyncio.sleep(min(PLAY_POLL_SECONDS, left))
+        left = deadline - time.monotonic()
+        if left <= 0:
+            break
+        try:                                    # one slow poll must not stretch the overall wait
+            sessions = await asyncio.wait_for(_sessions_raw(client, base, device_id, token, user_id), left)
+        except (httpx.HTTPError, TimeoutError):
+            continue
+        if _started(before, _now_playing(sessions, session.id)):
+            return "playing"
+    return "sent"

@@ -39,9 +39,10 @@ function announceNewVersion() {
 }
 
 export class ApiError extends Error {
-  constructor(status, detail) {
+  constructor(status, detail, code) {
     super(detail);
     this.status = status;
+    this.code = code;
     this.detail = detail;
   }
 }
@@ -70,7 +71,7 @@ async function request(method, path, { params, json, form } = {}) {
   if (MOCK) {
     mock ??= await import('/static/mock.js');
     const res = await mock.handle(method, path, params || {}, json ?? form, MOCK);
-    if (res.status >= 400) throw new ApiError(res.status, detailOf(res.body, res.status));
+    if (res.status >= 400) throw new ApiError(res.status, detailOf(res.body, res.status), res.body?.code);
     return res.body;
   }
   let res;
@@ -87,7 +88,7 @@ async function request(method, path, { params, json, form } = {}) {
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     sessionEnded(res.status);
-    throw new ApiError(res.status, detailOf(data, res.status));
+    throw new ApiError(res.status, detailOf(data, res.status), data?.code);
   }
   return data;
 }
@@ -157,10 +158,16 @@ export function getTags() {
   return tagsPromise;
 }
 
-// Plex players that can be remote-controlled, fetched once per page load. Any failure means "none".
+// Players the media server can start a film on (Cast TVs for Plex, open Jellyfin apps), fetched once per page load. Any failure means "none".
+// `maxAge` (ms) refetches an older list: Jellyfin apps come and go, Cast TVs do not (they keep the default).
 let playersPromise = null;
-export function getPlayers() {
-  playersPromise ??= api.players().then((r) => (Array.isArray(r) ? r : [])).catch(() => []);
+let playersAt = 0;
+export function getPlayers({ maxAge = Infinity } = {}) {
+  if (playersPromise && Date.now() - playersAt > maxAge) playersPromise = null;
+  if (!playersPromise) {
+    playersAt = Date.now();
+    playersPromise = api.players().then((r) => (Array.isArray(r) ? r : [])).catch(() => []);
+  }
   return playersPromise;
 }
 
@@ -208,7 +215,7 @@ export async function* chatStream(messages, signal) {
   if (!res.ok) {
     sessionEnded(res.status);
     const data = await res.json().catch(() => null);
-    throw new ApiError(res.status, detailOf(data, res.status));
+    throw new ApiError(res.status, detailOf(data, res.status), data?.code);
   }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();

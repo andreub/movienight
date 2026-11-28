@@ -50,6 +50,7 @@ class SyncManager:
         self._history_tasks: set[asyncio.Task] = set()
         self._followup: asyncio.Task | None = None
         self.followup_delay = FOLLOWUP_DELAY
+        self.jellyfin_auth_lock = asyncio.Lock()   # Jellyfin sign-ins (sync, remote play): one device id, one token
         self.jellyfin_problem: str | None = None
         # the same problem as a catalogue code + params, so the web UI can word it (apiError.<code>)
         self.jellyfin_problem_code: tuple[str, dict] | None = None
@@ -237,18 +238,19 @@ class SyncManager:
 
             async def sign_in() -> None:
                 nonlocal token, user_id, server_id
-                try:
-                    a = await jellyfin.authenticate(self.http, base, cid, cfg.jellyfin_user, cfg.jellyfin_password)
-                except jellyfin.AuthError as e:
-                    self.jellyfin_problem = str(e)
-                    self.jellyfin_problem_code = ("jellyfin.auth", {})
-                    raise
-                token, user_id = a["token"], a["user_id"]
-                server_id = jellyfin.server_key(a["server_id"] or info["id"])
-                set_meta(conn, "jellyfin_user_id", user_id)
-                set_meta(conn, "jellyfin_account", a["name"])
-                set_meta(conn, "jellyfin_login", cfg.jellyfin_user.lower())
-                self._store_jellyfin_server(conn, server_id, info["name"], base, token)
+                async with self.jellyfin_auth_lock:
+                    try:
+                        a = await jellyfin.authenticate(self.http, base, cid, cfg.jellyfin_user, cfg.jellyfin_password)
+                    except jellyfin.AuthError as e:
+                        self.jellyfin_problem = str(e)
+                        self.jellyfin_problem_code = ("jellyfin.auth", {})
+                        raise
+                    token, user_id = a["token"], a["user_id"]
+                    server_id = jellyfin.server_key(a["server_id"] or info["id"])
+                    set_meta(conn, "jellyfin_user_id", user_id)
+                    set_meta(conn, "jellyfin_account", a["name"])
+                    set_meta(conn, "jellyfin_login", cfg.jellyfin_user.lower())
+                    self._store_jellyfin_server(conn, server_id, info["name"], base, token)
 
             if not token or not user_id:
                 await sign_in()
@@ -280,6 +282,40 @@ class SyncManager:
         finally:
             conn.close()
         self.engine.invalidate()
+
+    async def renew_jellyfin_token(self, server_id: str, rejected: str = "") -> str | None:
+        """Sign in again after the server rejected `rejected` outside a sync (remote play). Stores and returns
+        the new token, or None when that is not possible (other server, bad credentials, unreachable). Callers
+        share one device id, so sign-ins are serialised and a token already replaced meanwhile is just reused."""
+        cfg = self.cfg
+        if not cfg.jellyfin_configured:
+            return None
+        base = cfg.jellyfin_url.rstrip("/")
+        async with self.jellyfin_auth_lock:
+            conn = connect(cfg.db_path)
+            try:
+                row = conn.execute("SELECT id, access_token FROM media_servers WHERE id=? AND base_url=?",
+                                   (server_id, base)).fetchone()
+                if row is None:
+                    return None
+                if row["access_token"] and row["access_token"] != rejected:
+                    return row["access_token"]          # someone else already renewed it
+                a = await jellyfin.authenticate(self.http, base, client_id(conn), cfg.jellyfin_user,
+                                                cfg.jellyfin_password)
+                key = a["server_id"]
+                if not key:                              # some servers leave ServerId out of the reply
+                    key = (await jellyfin.server_info(self.http, base))["id"]
+                if jellyfin.server_key(key) != server_id:
+                    return None
+                conn.execute("UPDATE media_servers SET access_token=? WHERE id=?", (a["token"], server_id))
+                set_meta(conn, "jellyfin_user_id", a["user_id"])
+                conn.commit()
+                return a["token"]
+            except (jellyfin.AuthError, httpx.HTTPError) as e:
+                log.warning("jellyfin sign-in failed: %s", safe_error(e))
+                return None
+            finally:
+                conn.close()
 
     @staticmethod
     def _store_jellyfin_server(conn, server_id: str, name: str, base: str, token: str) -> None:
