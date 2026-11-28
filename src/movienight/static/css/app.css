@@ -512,6 +512,7 @@ main > .tonight { max-width: none; }
 .because__rating { display: flex; align-items: center; gap: 8px; }
 .because__why { color: var(--muted); font-size: .875rem; }
 .liked { color: var(--curtain); display: inline-flex; }
+.liked svg { fill: currentColor; } /* the heart is an outline icon; a liked mark is a chosen state, so filled */
 .because__vote { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: .875rem; }
 
 .facts { display: grid; gap: 12px; padding: 16px; border-radius: var(--r-m); background: var(--ink); }
