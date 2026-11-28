@@ -157,7 +157,8 @@ The UI can run without a backend in mock mode at http://localhost:8080/?mock=1.
 | `MOVIENIGHT_TMDB_TOKEN` | empty | TMDB v4 bearer token (`eyJ...`) or v3 API key; empty = degraded mode |
 | `MOVIENIGHT_MEDIA_SERVER` | `plex` | `plex` or `jellyfin`: where the library comes from (one at a time; any other value stops the app at start) |
 | `MOVIENIGHT_PLEX_TOKEN` | empty | Plex only: optional pre-set Plex token (otherwise PIN login in the UI) |
-| `MOVIENIGHT_JELLYFIN_URL` | empty | Jellyfin only: server URL as opened in the browser, e.g. `https://jellyfin.example.com` |
+| `MOVIENIGHT_JELLYFIN_URL` | empty | Jellyfin only: server URL MovieNight uses to reach Jellyfin, e.g. `https://jellyfin.example.com` or `http://jellyfin:8096` |
+| `MOVIENIGHT_JELLYFIN_PUBLIC_URL` | empty | Jellyfin only: the URL browsers and phones use, for links (Jellyfin Web, Quick Connect) when it differs from `MOVIENIGHT_JELLYFIN_URL`; empty = that one |
 | `MOVIENIGHT_JELLYFIN_USER` / `_PASSWORD` | empty | Jellyfin only: the account MovieNight signs in with |
 | `MOVIENIGHT_JELLYFIN_WATCHED` | on | `0`: ignore what was played in Jellyfin (use it when the account is shared with other people) |
 | `MOVIENIGHT_SYNC_HOURS` | `6` | Background sync interval |
@@ -421,7 +422,8 @@ any problem, "Sync now"); there is no connection form. MovieNight signs in once
 (`POST /Users/AuthenticateByName`), keeps the access token in its database and signs in again only if
 the server rejects it. The password is read from the environment and never stored, logged or returned
 by the API. What the account played in Jellyfin counts as watched (`MOVIENIGHT_JELLYFIN_WATCHED=0`
-turns that off), "Play on Jellyfin" opens the film in the Jellyfin web app, and with
+turns that off), "Play on Jellyfin" opens the film in the Jellyfin web app (at `MOVIENIGHT_JELLYFIN_PUBLIC_URL`
+when set, for setups where MovieNight reaches Jellyfin by an internal name such as `http://jellyfin:8096`), and with
 `MOVIENIGHT_PUSH_SEEN` on, "seen it" marks are set as played there. If the account is shared with
 other people, set `MOVIENIGHT_JELLYFIN_WATCHED=0` and leave `MOVIENIGHT_PUSH_SEEN` off: its played
 state is not only yours. Written against the Jellyfin 12.4 API documentation (the endpoints also exist
@@ -458,8 +460,9 @@ code to enter at plex.tv/link on a phone that is already signed in to Plex (same
 
 With Jellyfin the default is "Sign in with Jellyfin (Quick Connect)" (`MOVIENIGHT_LOGIN=jellyfin`): MovieNight
 shows a 6-digit code, you enter it in a Jellyfin app where you are already signed in (Settings › Quick
-Connect, or `<MOVIENIGHT_JELLYFIN_URL>/web/#/quickconnect`; that link is left out when the URL is internal,
-like `localhost` or a compose service name), and the page signs in by itself. Only
+Connect, or the link to `/web/#/quickconnect` on `MOVIENIGHT_JELLYFIN_PUBLIC_URL`, else on
+`MOVIENIGHT_JELLYFIN_URL` unless that one is internal, like `localhost` or a compose service name), and the
+page signs in by itself. Only
 `MOVIENIGHT_JELLYFIN_USER` gets in, unless `MOVIENIGHT_JELLYFIN_ALLOWED_USERS` lists other user names or
 ids. Quick Connect must be on in the Jellyfin dashboard (General › Quick Connect). Each sign-in uses its
 own Jellyfin device, and MovieNight signs that device out as soon as it knows who you are: nothing is

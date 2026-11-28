@@ -155,7 +155,8 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
             if "plex" in methods:
                 app.state.plex_login = auth.PlexLogin(cfg.public_url, http, cid, plex)
             if "jellyfin" in methods:
-                app.state.jellyfin_login = auth.JellyfinLogin(cfg.jellyfin_url, http, cfg.jellyfin_login_users, jellyfin)
+                app.state.jellyfin_login = auth.JellyfinLogin(cfg.jellyfin_url, http, cfg.jellyfin_login_users, jellyfin,
+                                                         cfg.jellyfin_public_url)
         try:
             with db.session(cfg.db_path) as conn:
                 lb.import_dir(conn, cfg.letterboxd_dir)

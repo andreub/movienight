@@ -41,14 +41,15 @@ class JellyfinBackend:
     name = "jellyfin"
     label = "Jellyfin"
 
-    def __init__(self, count_watched: bool = True):
+    def __init__(self, count_watched: bool = True, public_url: str = ""):
         self.count_watched = count_watched
+        self.public_url = public_url     # MOVIENIGHT_JELLYFIN_PUBLIC_URL: links only, never API calls
 
     def user_id(self, conn: sqlite3.Connection) -> str:
         return get_meta(conn, "jellyfin_user_id") or ""
 
     def web_url(self, server_id: str, base_url: str | None, rating_key: str) -> str:
-        return jellyfin.web_url(base_url or "", server_id, rating_key)
+        return jellyfin.web_url(self.public_url or base_url or "", server_id, rating_key)
 
     def mobile_url(self, slug: str) -> str | None:
         return None
@@ -68,5 +69,5 @@ PLEX = PlexBackend()
 
 def backend(cfg) -> PlexBackend | JellyfinBackend:
     if cfg is not None and cfg.media_server == "jellyfin":
-        return JellyfinBackend(cfg.jellyfin_watched)
+        return JellyfinBackend(cfg.jellyfin_watched, cfg.jellyfin_public_url)
     return PLEX

@@ -41,7 +41,8 @@ class Config:
     push_lb_backfill: bool = False   # opt in: also push the Letterboxd history that existed before (paced, a batch per sync)
     plex_history_pace: float = 6.0   # seconds between plex.tv history writes (it rate-limits; slower is safer)
     media_server: str = "plex"     # which library the app reads: plex | jellyfin (one at a time)
-    jellyfin_url: str = ""
+    jellyfin_url: str = ""           # where the backend reaches Jellyfin (API calls)
+    jellyfin_public_url: str = ""    # where browsers reach it (links); empty = jellyfin_url
     jellyfin_user: str = ""
     jellyfin_password: str = field(default="", repr=False)
     jellyfin_watched: bool = True    # films played in Jellyfin count as watched
@@ -59,6 +60,9 @@ class Config:
                              " MOVIENIGHT_LOGIN=jellyfin, OIDC (MOVIENIGHT_OIDC_ISSUER/CLIENT_ID) or MOVIENIGHT_LOGIN=none")
         if self.media_server != "jellyfin" and "jellyfin" in self._asked:
             raise ValueError("MOVIENIGHT_LOGIN=jellyfin needs MOVIENIGHT_MEDIA_SERVER=jellyfin")
+        if self.jellyfin_public_url and not self.jellyfin_public_url.startswith(("http://", "https://")):
+            raise ValueError("MOVIENIGHT_JELLYFIN_PUBLIC_URL must start with http:// or https://"
+                             f" (got {self.jellyfin_public_url[:60]!r})")
 
     @property
     def _asked(self) -> set[str]:
@@ -140,6 +144,7 @@ class Config:
             plex_history_pace=_seconds(env.get("MOVIENIGHT_PLEX_HISTORY_PACE"), 6.0),
             media_server=media,
             jellyfin_url=(env.get("MOVIENIGHT_JELLYFIN_URL") or "").strip().rstrip("/"),
+            jellyfin_public_url=(env.get("MOVIENIGHT_JELLYFIN_PUBLIC_URL") or "").strip().rstrip("/"),
             jellyfin_user=(env.get("MOVIENIGHT_JELLYFIN_USER") or "").strip(),
             jellyfin_password=env.get("MOVIENIGHT_JELLYFIN_PASSWORD") or "",
             jellyfin_watched=jf_watched not in ("0", "false", "no"),

@@ -314,3 +314,21 @@ def test_code_page_without_link_for_an_internal_url(tmp_path, monkeypatch):
         client.app.state.jellyfin_login.base = "http://jellyfin:8096"
         page = client.get("/login/jellyfin").text
         assert "open Settings › Quick Connect and enter this code" in page and "jellyfin:8096" not in page
+
+
+@pytest.mark.parametrize("base", ["http://jellyfin:8096", BASE])
+def test_public_url_is_the_approve_link(base):
+    login = auth.JellyfinLogin(base, None, set(), None, public_url="https://media.example.org/")
+    assert login.approve_url == "https://media.example.org/web/#/quickconnect"
+    assert login.base == base                                  # the API calls still go here
+
+
+def test_code_page_links_to_the_public_url(tmp_path, monkeypatch):
+    client, fake, _ = make(tmp_path, monkeypatch, jellyfin_public_url="https://media.example.org")
+    with client:
+        page = client.get("/login/jellyfin").text
+        assert "https://media.example.org/web/#/quickconnect" in page
+        d = start_code(client)
+        fake.approve()
+        assert client.get(f"/login/jellyfin/code/{d['id']}").json()["status"] == "ok"
+        assert {r.url.host for r in fake.calls} == {"jf.example.test"}

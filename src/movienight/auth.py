@@ -342,8 +342,9 @@ class JellyfinLogin:
     again, and the library sync's token must survive. The token Quick Connect hands over is logged out at
     once: only who signed in is needed. `allowed`: lower-cased Jellyfin user names or ids."""
 
-    def __init__(self, base: str, http: httpx.AsyncClient, allowed: set[str], jf_api):
+    def __init__(self, base: str, http: httpx.AsyncClient, allowed: set[str], jf_api, public_url: str = ""):
         self.base = base.rstrip("/")
+        self.public_url = public_url.rstrip("/")             # MOVIENIGHT_JELLYFIN_PUBLIC_URL, for the link only
         self.http = http
         self.allowed = {a[:NAME_MAX] for a in allowed}       # names are compared as the session keeps them
         self.jf = jf_api
@@ -353,8 +354,10 @@ class JellyfinLogin:
 
     @property
     def approve_url(self) -> str | None:
-        """Where a signed-in user enters the code in Jellyfin Web, or None when the server URL looks
-        reachable from the backend only (localhost, a compose service name): a phone could not open it."""
+        """Where a signed-in user enters the code in Jellyfin Web: the public URL when set; else the server
+        URL, unless it looks reachable from the backend only (localhost, a compose service name): None."""
+        if self.public_url:
+            return self.public_url + "/web/#/quickconnect"
         host = (urllib.parse.urlsplit(self.base).hostname or "").lower()
         if host == "localhost" or host.startswith("127.") or host == "::1" or "." not in host and ":" not in host:
             return None
