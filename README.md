@@ -28,7 +28,7 @@ MovieNight ranks the movies available on your **Plex** servers (or your **Jellyf
 [Media server](#feature-guides)) using your **Letterboxd** history (watched films, ratings,
 likes, watchlist) and **TMDB** metadata, then suggests what to put on tonight.
 It is a single-user app. With Plex, sign-in with the Plex account it belongs to is on by default; with
-Jellyfin, sign-in is OIDC or switched off (see [Login](#login)). Without a login, run it only on a private
+Jellyfin, sign-in is a Jellyfin Quick Connect code, OIDC, or switched off (see [Login](#login)). Without a login, run it only on a private
 network.
 
 ## Features
@@ -36,7 +36,7 @@ network.
 - 🎯 **Tonight's pick and Browse**: taste-ranked recommendations from your library, with moods, length and watchlist filters.
 - 📥 **Letterboxd import**: export folder or ZIP upload as the baseline, plus new diary entries from the public RSS feed.
 - 🏷️ **Letterboxd tags as reference groups**: "Like my Sitges 2025" style filters.
-- 🎞️ **Plex or Jellyfin**: one media server at a time; Plex PIN login, Jellyfin user and password from the environment.
+- 🎞️ **Plex or Jellyfin**: one media server at a time; Plex PIN login, Jellyfin user and password from the environment (and Quick Connect sign-in).
 - 👍 **Votes and "seen it" marks**: teach the recommender about films you never rated; optionally pushed back as played on the media server.
 - 🧩 **Completionist**: sagas, franchises, series, canonical lists (Oscars Best Picture, Sight and Sound 2022), directors and actors, with what is left to watch.
 - 🙋 **Seerr requests** (optional): request missing films through Overseerr or Jellyseerr with your own account.
@@ -167,7 +167,8 @@ The UI can run without a backend in mock mode at http://localhost:8080/?mock=1.
 | `MOVIENIGHT_PUSH_LETTERBOXD_BACKFILL` | off | Plex only, with `MOVIENIGHT_PUSH_SEEN`: films that become watched on Letterboxd after this was first run are also marked played on Plex, dated with their diary date (or with no history entry when there is none). The Letterboxd history that already existed on that first run is skipped. `1` opts in to pushing that older history too, 25 films per sync (and plex.tv paced), so it spreads over several syncs: switch it off again when done |
 | `MOVIENIGHT_CAST_HOSTS` | empty | Plex only: IPs/hostnames (comma-separated) of Chromecasts / Android TVs to offer under Play on, for when they are not found automatically (see Play on your TV) |
 | `MOVIENIGHT_PUSH_SEEN` | off | `1`/`true`/`yes`: marks films you flag "seen it" as played on the media server (writes to that account). `MOVIENIGHT_PLEX_PUSH_SEEN` is the older name and still works |
-| `MOVIENIGHT_LOGIN` | `plex` (Plex), empty (Jellyfin) | Login methods, comma-separated: `plex`, `oidc`, or `none`. See [Login](#login) |
+| `MOVIENIGHT_LOGIN` | `plex` (Plex), empty (Jellyfin) | Login methods, comma-separated: `plex`, `jellyfin`, `oidc`, or `none`. See [Login](#login) |
+| `MOVIENIGHT_JELLYFIN_ALLOWED_USERS` | empty | Jellyfin login only: comma-separated Jellyfin user names or ids allowed in; empty = `MOVIENIGHT_JELLYFIN_USER` |
 | `MOVIENIGHT_PLEX_OWNER` | empty | Plex login only: the account id, username or email allowed in; empty = the first sign-in (or the account of the stored token) |
 | `MOVIENIGHT_COMPLETIONIST` | on | The Complete tab (sagas, franchises, series, lists, directors, actors). `0`/`false`/`no`: tab hidden, `/api/completions*` answers 404, and the sync skips the collection, collection-search, keyword and person-credit lookups |
 | `MOVIENIGHT_SEERR_URL` | empty | Overseerr / Jellyseerr API base including `/api/v1` (e.g. `https://seerr.example.com/api/v1`): each user connects their own Seerr account through Plex to request films missing from the library (see Completionist). No API key; unset = feature hidden |
@@ -453,9 +454,18 @@ Between exports, new diary entries arrive through RSS automatically (without the
 
 With Plex the default is "Sign in with Plex": only the Plex account the app belongs to gets in
 (`MOVIENIGHT_PLEX_OWNER`, or the first sign-in). On a TV, "Sign in with a code (TV)" shows a 4-character
-code to enter at plex.tv/link on a phone that is already signed in to Plex (same account check, no typing on the TV). With Jellyfin there is no Jellyfin login: use OIDC
-(below), or `MOVIENIGHT_LOGIN=none` on a private network. With Jellyfin and neither, the app answers
-503 instead of running open; `MOVIENIGHT_LOGIN=plex` with Jellyfin stops the app at start.
+code to enter at plex.tv/link on a phone that is already signed in to Plex (same account check, no typing on the TV).
+
+With Jellyfin, `MOVIENIGHT_LOGIN=jellyfin` turns on "Sign in with Jellyfin (Quick Connect)": MovieNight
+shows a 6-digit code, you enter it in a Jellyfin app where you are already signed in (Settings › Quick
+Connect, or `<MOVIENIGHT_JELLYFIN_URL>/web/#/quickconnect`), and the page signs in by itself. Only
+`MOVIENIGHT_JELLYFIN_USER` gets in, unless `MOVIENIGHT_JELLYFIN_ALLOWED_USERS` lists other user names or
+ids. Quick Connect must be on in the Jellyfin dashboard (General › Quick Connect). Each sign-in uses its
+own Jellyfin device, and MovieNight signs that device out as soon as it knows who you are: nothing is
+left under Dashboard › Devices and the library's own session is not touched. Otherwise use OIDC (below),
+or `MOVIENIGHT_LOGIN=none` on a private network. With Jellyfin and none of these, the app answers 503
+instead of running open; `MOVIENIGHT_LOGIN=plex` with Jellyfin (or `jellyfin` with Plex) stops the app at
+start.
 
 Set `MOVIENIGHT_OIDC_ISSUER`, `MOVIENIGHT_OIDC_CLIENT_ID` and `MOVIENIGHT_PUBLIC_URL` to require a
 login through an OpenID Connect provider (Pocket ID, Authelia, Keycloak…). Create a **public client
@@ -630,7 +640,7 @@ src/movienight/            FastAPI app (app.py), sync jobs (sync.py), SQLite sto
   letterboxd.py, tmdb.py   Letterboxd import/RSS and TMDB client
   plex.py, jellyfin.py     Media server clients (servers.py picks one)
   seerr.py, cast.py        Seerr requests, Google Cast playback
-  auth.py, chat.py         Login (Plex / OIDC) and the optional AI chat
+  auth.py, chat.py         Login (Plex / Jellyfin Quick Connect / OIDC) and the optional AI chat
   static/                  Vanilla JS/CSS frontend (no build step)
   data/lists/              Bundled canonical lists for Completionist
 tests/                     pytest suite

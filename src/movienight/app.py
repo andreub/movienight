@@ -25,7 +25,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
-from . import auth, cast, chat, completion, db, i18n, letterboxd as lb, library, plex, queries, seenpush, seerr, servers, tags as lbtags, version
+from . import auth, cast, chat, completion, db, i18n, jellyfin, letterboxd as lb, library, plex, queries, seenpush, seerr, servers, tags as lbtags, version
 from .config import Config
 from .sync import SyncManager, history_token, plex_token, tmdb_counts
 from .util import now_iso, safe_error
@@ -138,7 +138,7 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
         seerr_http = seerr.new_client(transport) if cfg.seerr_configured else None   # cookie-less, see seerr.py
         app.state.seerr = seerr.Accounts(seerr_http, cfg.seerr_url, cfg.db_path) if seerr_http else None
         methods = cfg.login_methods
-        app.state.sessions = app.state.oidc = app.state.plex_login = None
+        app.state.sessions = app.state.oidc = app.state.plex_login = app.state.jellyfin_login = None
         if cfg.login_required:       # with Jellyfin and no OIDC this fails closed (503), never open
             with db.session(cfg.db_path) as c:
                 key = db.get_meta(c, "session_key")
@@ -154,6 +154,8 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
                                            cfg.oidc_allowed_subs, http)
             if "plex" in methods:
                 app.state.plex_login = auth.PlexLogin(cfg.public_url, http, cid, plex)
+            if "jellyfin" in methods:
+                app.state.jellyfin_login = auth.JellyfinLogin(cfg.jellyfin_url, http, cfg.jellyfin_login_users, jellyfin)
         try:
             with db.session(cfg.db_path) as conn:
                 lb.import_dir(conn, cfg.letterboxd_dir)
@@ -223,7 +225,7 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
         log.error("unhandled error: %s", safe_error(exc))
         return JSONResponse({"detail": "Internal server error", "code": "server.internal", "params": {}}, status_code=500)
 
-    # ---- login (see auth.py): Plex account and/or OIDC; nothing here runs when login is off
+    # ---- login (see auth.py): Plex account, Jellyfin Quick Connect and/or OIDC; nothing here runs when login is off
     def _page(title: str, body: str, status: int = 200, links: list[tuple[str, str]] | None = None,
               script: str = "", lang: str = i18n.DEFAULT) -> HTMLResponse:
         buttons = "".join(
@@ -241,12 +243,16 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
             status_code=status, headers={"Cache-Control": "no-store"})
 
     # In the Android TV app (its WebView's user agent says MovieNightTV) the code sign-in comes first, focused.
-    _TV_FIRST = ("if(/MovieNightTV/.test(navigator.userAgent)){const a=document.querySelector('a[href^=\"/login/plex/tv\"]');"
+    _TV_FIRST = ("if(/MovieNightTV/.test(navigator.userAgent)){const a=document.querySelector("
+                 "'a[href^=\"/login/plex/tv\"],a[href^=\"/login/jellyfin\"]');"
                  "const first=document.querySelector('main p a');"
                  "if(a&&first){first.parentElement.before(a.parentElement);a.focus();}}")
 
-    def _code_page(next_path: str, lang: str = i18n.DEFAULT) -> HTMLResponse:
-        """Sign in with a 4-character code typed at plex.tv/link (no typing on the TV itself)."""
+    def _code_page(next_path: str, lang: str = i18n.DEFAULT, endpoint: str = "/login/plex/code",
+                   go_key: str = "code.go", link_url: str = "https://plex.tv/link",
+                   link_text: str = "plex.tv/link") -> HTMLResponse:
+        """Sign in with a short code entered elsewhere (no typing on the TV itself): by default the Plex one,
+        typed at plex.tv/link; `endpoint` serves POST (new code) and GET <endpoint>/<id> (poll)."""
         def js(key):
             return json.dumps(i18n.page_text(lang, key)).replace("<", "\\u003c")
 
@@ -254,25 +260,26 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
             return html.escape(i18n.page_text(lang, key))
 
         nxt = json.dumps(next_path).replace("<", "\\u003c")
+        ep = json.dumps(endpoint).replace("<", "\\u003c")
         script = (
-            f"const NEXT={nxt};const codeEl=document.getElementById('code'),msg=document.getElementById('msg'),"
+            f"const NEXT={nxt},EP={ep};const codeEl=document.getElementById('code'),msg=document.getElementById('msg'),"
             "again=document.getElementById('again');let timer=null;"
             "function fail(t){msg.textContent=t;again.hidden=false;again.focus();}"
             "async function start(){clearTimeout(timer);again.hidden=true;codeEl.textContent='····';"
             f"msg.textContent={js('code.getting')};"
-            "try{const r=await fetch('/login/plex/code?next='+encodeURIComponent(NEXT),{method:'POST',credentials:'same-origin'});"
+            "try{const r=await fetch(EP+'?next='+encodeURIComponent(NEXT),{method:'POST',credentials:'same-origin'});"
             f"const d=await r.json();if(!r.ok)return fail(d.detail||{js('code.cantGet')});"
             f"codeEl.textContent=d.code;msg.textContent={js('code.waiting')};poll(d.id);}}"
             f"catch(e){{fail({js('code.unreachable')});}}}}"
             "function poll(id){timer=setTimeout(async()=>{try{"
-            "const r=await fetch('/login/plex/code/'+encodeURIComponent(id),{credentials:'same-origin'});const d=await r.json();"
+            "const r=await fetch(EP+'/'+encodeURIComponent(id),{credentials:'same-origin'});const d=await r.json();"
             f"if(d.status==='ok'){{msg.textContent={js('code.signedIn')};location.replace(d.next||'/');return;}}"
             "if(d.status==='pending'){poll(id);return;}"
             "codeEl.textContent='····';"
             f"fail(d.status==='expired'?{js('code.expired')}:(d.detail||{js('code.failed')}));"
             "}catch(e){poll(id);}},2000);}"
             "again.onclick=start;start();")
-        link = "<a href='https://plex.tv/link' target=_blank rel=noopener>plex.tv/link</a>"
+        link = f"<a href='{html.escape(link_url)}' target=_blank rel=noopener>{html.escape(link_text)}</a>"
         return HTMLResponse(
             f"<!doctype html><html lang={lang}><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
             f"<title>{tx('code.title')} · MovieNight</title><link rel=icon href='/static/favicon.svg'>"
@@ -282,7 +289,7 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
             "#code{font:700 clamp(64px,16vw,168px)/1.1 ui-monospace,Menlo,monospace;letter-spacing:.18em;"
             "color:#f5b942;margin:16px 0}</style><main>"
             f"<h1>{tx('code.title')}</h1>"
-            f"<p>{html.escape(i18n.page_text(lang, 'code.go', link='{link}')).replace('{link}', link)}</p>"
+            f"<p>{html.escape(i18n.page_text(lang, go_key, link='{link}')).replace('{link}', link)}</p>"
             "<p id=code aria-live=polite>····</p><p id=msg role=status></p>"
             "<p><button id=again type=button hidden style='min-width:240px;padding:14px 22px;border:0;border-radius:12px;"
             f"background:#f5b942;color:#14122b;font:700 18px system-ui;cursor:pointer'>{tx('code.again')}</button></p>"
@@ -306,6 +313,8 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
             return _oidc_ready(st) and st.oidc.allows(sub)
         if kind == "plex":
             return st.plex_login is not None and auth.is_owner({"id": sub}, _plex_owner_id())
+        if kind == "jellyfin":
+            return st.jellyfin_login is not None and st.jellyfin_login.allows(sub, session.name)
         return False
 
     @app.middleware("http")
@@ -315,10 +324,11 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
         path = request.url.path
         if sessions is None or path in auth.PUBLIC_PATHS or path.startswith(auth.PUBLIC_PREFIXES):
             return await call_next(request)
-        if st.plex_login is None and not _oidc_ready(st):
+        if st.plex_login is None and st.jellyfin_login is None and not _oidc_ready(st):
             if cfg.media_server != "plex" and not cfg.oidc_issuer:
-                return JSONResponse({"detail": "Login is not configured (set MOVIENIGHT_OIDC_ISSUER and"
-                                               " MOVIENIGHT_OIDC_CLIENT_ID, or MOVIENIGHT_LOGIN=none)"}, status_code=503)
+                return JSONResponse({"detail": "Login is not configured (set MOVIENIGHT_LOGIN=jellyfin, or"
+                                               " MOVIENIGHT_OIDC_ISSUER and MOVIENIGHT_OIDC_CLIENT_ID, or"
+                                               " MOVIENIGHT_LOGIN=none)"}, status_code=503)
             return JSONResponse({"detail": "Login is not configured yet (MOVIENIGHT_OIDC_CLIENT_ID)"}, status_code=503)
         session = sessions.check(request.cookies.get(auth.SESSION_COOKIE))
         if not _session_ok(st, session):
@@ -347,6 +357,8 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
         if st.plex_login is not None:
             links.append((tx("signin.plex"), "/login/plex" + q))
             links.append((tx("signin.tv"), "/login/plex/tv" + q))
+        if st.jellyfin_login is not None:
+            links.append((tx("signin.jellyfin"), "/login/jellyfin" + q))
         if _oidc_ready(st):
             links.append((tx("signin.with", name=cfg.oidc_name), "/login/oidc" + q))
         if not links:
@@ -492,6 +504,65 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
         res.set_cookie(auth.SESSION_COOKIE, st.sessions.sign("plex:" + account["id"], account["name"]),
                        max_age=auth.SESSION_DAYS * 86400, **st.sessions.cookie_kwargs())
         res.delete_cookie(auth.CODE_COOKIE, path="/login/plex/code")
+        return res
+
+    @app.get("/login/jellyfin", include_in_schema=False)
+    def login_jellyfin(request: Request, next: str = "/"):
+        """Quick Connect: a code to enter in a Jellyfin app that is already signed in."""
+        st = request.app.state
+        if st.jellyfin_login is None:
+            return RedirectResponse("/login", status_code=303)
+        url = st.jellyfin_login.approve_url
+        return _code_page(auth.safe_next(next), i18n.request_lang(request), endpoint="/login/jellyfin/code",
+                          go_key="code.goJellyfin", link_url=url, link_text=url.split("://", 1)[-1])
+
+    @app.post("/login/jellyfin/code", include_in_schema=False)
+    async def login_jellyfin_code(request: Request, next: str = "/"):
+        st = request.app.state
+        lang = i18n.request_lang(request)
+        if st.jellyfin_login is None:
+            return JSONResponse({"detail": i18n.page_text(lang, "jellyfinOff")}, status_code=404)
+        try:
+            started = await st.jellyfin_login.start_code(next, request.client.host if request.client else "")
+        except auth.TooManyCodes as e:
+            return JSONResponse({"detail": i18n.login_error(lang, str(e))}, status_code=429)
+        except auth.LoginError as e:                 # Quick Connect is off on the server
+            return JSONResponse({"detail": i18n.login_error(lang, str(e))}, status_code=403)
+        except Exception as e:  # noqa: BLE001
+            log.error("jellyfin code start failed: %s", safe_error(e))
+            return JSONResponse({"detail": i18n.page_text(lang, "unavailable.jellyfin")}, status_code=502)
+        nonce = started.pop("nonce")
+        res = JSONResponse(started, headers={"Cache-Control": "no-store"})
+        res.set_cookie(auth.CODE_COOKIE, nonce, max_age=auth.CODE_SECONDS,
+                       **{**st.sessions.cookie_kwargs(), "path": "/login/jellyfin/code"})
+        return res
+
+    @app.get("/login/jellyfin/code/{handle}", include_in_schema=False)
+    async def login_jellyfin_code_poll(request: Request, handle: str):
+        """{"status": "pending" | "ok" | "expired" | "denied"}; "ok" also sets the session cookie."""
+        st = request.app.state
+        lang = i18n.request_lang(request)
+        if st.jellyfin_login is None:
+            return JSONResponse({"detail": i18n.page_text(lang, "jellyfinOff")}, status_code=404)
+        headers = {"Cache-Control": "no-store"}
+        try:
+            done = await st.jellyfin_login.poll_code(handle, request.cookies.get(auth.CODE_COOKIE))
+            if done is None:
+                return JSONResponse({"status": "pending"}, headers=headers)
+            session, next_path = done
+        except auth.CodeExpired as e:
+            return JSONResponse({"status": "expired", "detail": i18n.login_error(lang, str(e))}, status_code=410,
+                                headers=headers)
+        except auth.LoginError as e:
+            return JSONResponse({"status": "denied", "detail": i18n.login_error(lang, str(e))}, status_code=403,
+                                headers=headers)
+        except Exception as e:  # noqa: BLE001
+            log.error("jellyfin code login failed: %s", safe_error(e))
+            return JSONResponse({"detail": i18n.page_text(lang, "failed.jellyfin")}, status_code=502, headers=headers)
+        res = JSONResponse({"status": "ok", "next": next_path}, headers=headers)
+        res.set_cookie(auth.SESSION_COOKIE, st.sessions.sign(session.sub, session.name),
+                       max_age=auth.SESSION_DAYS * 86400, **st.sessions.cookie_kwargs())
+        res.delete_cookie(auth.CODE_COOKIE, path="/login/jellyfin/code")
         return res
 
 
