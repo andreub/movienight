@@ -50,6 +50,10 @@ class FakeJellyfin:
         self.logins = 0
         self.legacy_played = False      # True: /UserPlayedItems is missing (Jellyfin 10.8)
         self.played_status = 200
+        self.sessions: list[dict] = []  # GET /Sessions
+        self.play_status = 204          # POST /Sessions/{id}/Playing
+        self.play_starts = True         # after PlayNow the session reports something playing
+        self.auth_server_id = True      # False: the sign-in reply has no ServerId (seen on some servers)
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.calls.append(request)
@@ -66,8 +70,12 @@ class FakeJellyfin:
             self.logins += 1
             token = f"TOKEN-{self.logins}"
             self.tokens.add(token)
-            return httpx.Response(200, json={"AccessToken": token, "ServerId": SERVER_ID,
-                                             "User": {"Id": USER_ID, "Name": "Viewer", "ServerId": SERVER_ID}})
+            reply = {"AccessToken": token, "User": {"Id": USER_ID, "Name": "Viewer", "ServerId": SERVER_ID}}
+            if self.auth_server_id:
+                reply["ServerId"] = SERVER_ID
+            else:
+                reply["User"].pop("ServerId")
+            return httpx.Response(200, json=reply)
         token = self.token_of(request)
         if token not in self.tokens:
             return httpx.Response(401)
@@ -84,6 +92,16 @@ class FakeJellyfin:
             return httpx.Response(self.played_status, json={"Played": request.method == "POST"})
         if path.startswith(f"/Users/{USER_ID}/PlayedItems/"):
             return httpx.Response(self.played_status, json={})
+        if path == "/Sessions" and request.method == "GET":
+            assert dict(request.url.params) == {"controllableByUserId": USER_ID}
+            return httpx.Response(200, json=self.sessions)
+        if path.startswith("/Sessions/") and path.endswith("/Playing") and request.method == "POST":
+            session = next((x for x in self.sessions if path == f"/Sessions/{x['Id']}/Playing"), None)
+            if session is None:
+                return httpx.Response(404)
+            if self.play_status == 204 and self.play_starts:
+                session["NowPlayingItem"] = {"Id": "preroll", "Name": "Cinema intro"}   # intros plugin: preroll first
+            return httpx.Response(self.play_status)
         if path.startswith("/Items/") and "/Images/" in path:
             return httpx.Response(200, content=b"\xff\xd8\xff\xe0JPEGDATA", headers={"content-type": "image/jpeg"})
         return httpx.Response(404)
@@ -538,3 +556,183 @@ def test_reasons_use_server_label(jf):
     c = next(x for x in st.cands if x.title == "No Ids Movie")
     texts = [r["text"] for r in rec.reasons_for(c, st.profile, server=st.server_label)]
     assert not any("Plex" in t for t in texts)
+
+
+# --------------------------------------------------------------------------- play on a Jellyfin client (remote control)
+
+def jf_session(sid, device_id, name="Samsung Smart TV", client="Jellyfin for Tizen", controllable=True):
+    return {"Id": sid, "DeviceId": device_id, "DeviceName": name, "Client": client, "UserId": USER_ID,
+            "ApplicationVersion": "0.1.0", "SupportsRemoteControl": controllable,
+            "PlayableMediaTypes": ["Audio", "Video"] if controllable else [], "IsActive": True}
+
+
+def test_parse_session_keeps_only_controllable_video_clients():
+    tv = jellyfin.parse_session(jf_session("s1", "dev-tv"), own_device_id="me")
+    assert tv == jellyfin.Session(id="s1", device_id="dev-tv", name="Samsung Smart TV", product="Jellyfin for Tizen")
+    assert jellyfin.parse_session(jf_session("s2", "dev-old", controllable=False), "me") is None   # suspended app
+    assert jellyfin.parse_session(jf_session("s3", "me", name="MovieNight", client="MovieNight"), "me") is None
+    audio_only = {**jf_session("s4", "dev-speaker"), "PlayableMediaTypes": ["Audio"]}
+    assert jellyfin.parse_session(audio_only, "me") is None
+    assert jellyfin.parse_session({**jf_session("s5", "dev-x"), "DeviceName": None}, "me").name == "Jellyfin for Tizen"
+
+
+@pytest.fixture
+def jf_play(jf, monkeypatch):
+    monkeypatch.setattr(jellyfin, "PLAY_POLL_SECONDS", 0.0)
+    monkeypatch.setattr(jellyfin, "PLAY_CONFIRM_SECONDS", 0.2)
+    run_sync(jf, "jellyfin")
+    with db.session(jf.cfg.db_path) as conn:
+        own = db.client_id(conn)
+    jf.fake.sessions = [jf_session("s-tv", "dev-tv"), jf_session("s-old", "dev-old", "Bedroom TV", controllable=False),
+                        jf_session("s-me", own, "MovieNight", "MovieNight"),
+                        jf_session("s-web", "dev-web", "Firefox", "Jellyfin Web")]
+    jf.fake.calls.clear()
+    return jf
+
+
+def play_body(player="dev-tv", item="a1"):
+    return {"player_id": player, "server_id": jellyfin.server_key(SERVER_ID), "rating_key": item}
+
+
+def test_players_lists_open_jellyfin_apps(jf_play):
+    c = jf_play
+    assert c.get("/api/players").json() == [
+        {"id": "dev-web", "name": "Firefox", "product": "Jellyfin Web"},
+        {"id": "dev-tv", "name": "Samsung Smart TV", "product": "Jellyfin for Tizen"}]
+    [req] = c.fake.calls
+    assert FakeJellyfin.token_of(req) == "TOKEN-1" and "TOKEN" not in str(req.url)
+
+
+def test_play_now_on_a_jellyfin_app(jf_play):
+    c = jf_play
+    assert c.post("/api/play", json=play_body()).status_code == 204
+    [play] = [r for r in c.fake.calls if r.method == "POST"]
+    assert play.url.path == "/Sessions/s-tv/Playing"
+    assert dict(play.url.params) == {"playCommand": "PlayNow", "itemIds": "a1"}
+    assert FakeJellyfin.token_of(play) == "TOKEN-1" and "TOKEN" not in str(play.url)
+
+
+def test_play_follows_the_device_to_its_new_session(jf_play):
+    c = jf_play
+    c.get("/api/players")                                   # cached with the old session id
+    c.fake.sessions[0]["Id"] = "s-tv-2"                     # the TV app reconnected
+    assert c.post("/api/play", json=play_body()).status_code == 204
+    assert [r.url.path for r in c.fake.calls if r.method == "POST"] == ["/Sessions/s-tv-2/Playing"]
+
+
+def test_play_refuses_unknown_films_and_players(jf_play):
+    c = jf_play
+    r = c.post("/api/play", json=play_body(item="not-in-library"))
+    assert r.status_code == 404 and r.json()["code"] == "play.notOnServer"
+    assert c.post("/api/play", json=play_body(player="dev-old")).status_code == 404    # not controllable
+    assert c.post("/api/play", json=play_body(player="nope")).status_code == 404
+    assert not [r for r in c.fake.calls if r.method == "POST"]                        # not an open proxy
+
+
+def test_play_unconfirmed_is_sent_not_an_error(jf_play):
+    """The server took PlayNow but the app has not reported the new item yet (a cold TV app): 202 "sent"."""
+    c = jf_play
+    c.fake.play_starts = False
+    r = c.post("/api/play", json=play_body())
+    assert r.status_code == 202 and r.json() == {"status": "sent"}
+
+
+def test_play_ignored_while_something_else_plays_is_not_confirmed(jf_play):
+    c = jf_play
+    c.fake.sessions[0]["NowPlayingItem"] = {"Id": "old-film"}     # already playing; the app ignores PlayNow
+    c.fake.play_starts = False
+    assert c.post("/api/play", json=play_body()).status_code == 202
+    c.fake.play_starts = True                                       # now it switches to the preroll
+    assert c.post("/api/play", json=play_body()).status_code == 204
+
+
+def test_started_detects_a_new_item_or_a_restart():
+    assert jellyfin._started(None, ("a1", 0, False))
+    assert jellyfin._started(("old", 5_000, False), ("preroll", 0, False))
+    assert jellyfin._started(("a1", 9_000_000, False), ("a1", 10_000, False))   # same film, restarted
+    assert not jellyfin._started(("a1", 10_000, False), ("a1", 9_000_000, False))   # same film, still running
+    assert not jellyfin._started(("a1", 0, False), None)
+
+
+def test_started_same_film_at_the_start_or_paused():
+    assert jellyfin._started(("a1", 0, False), ("a1", 5_000_000, False))     # loaded at 0, now advancing
+    assert jellyfin._started(("a1", 3_000_000, True), ("a1", 3_100_000, False))   # was paused, now running
+    assert not jellyfin._started(("a1", 0, False), ("a1", 0, False))          # nothing moved yet
+    assert not jellyfin._started(("a1", 3_000_000, True), ("a1", 3_000_000, True))   # still paused
+    assert not jellyfin._started(("a1", 3_000_000, False), ("a1", 3_100_000, False))  # was playing, plain progress
+
+
+def test_now_playing_reads_position_and_pause():
+    s = [{"Id": "s1", "NowPlayingItem": {"Id": "a1"}, "PlayState": {"PositionTicks": 7, "IsPaused": True}}]
+    assert jellyfin._now_playing(s, "s1") == ("a1", 7, True)
+    assert jellyfin._now_playing([{"Id": "s1", "NowPlayingItem": {"Id": "a1"}}], "s1") == ("a1", 0, False)
+
+
+def test_play_reports_502_when_the_app_refuses(jf_play):
+    c = jf_play
+    c.fake.play_status = 500
+    r = c.post("/api/play", json=play_body())
+    assert r.status_code == 502 and r.json()["code"] == "play.openApp"
+    assert r.json()["params"] == {"name": "Samsung Smart TV"}
+
+
+def test_one_player_per_device_using_its_latest_session(jf_play):
+    c = jf_play
+    c.fake.sessions[0]["LastActivityDate"] = "2026-11-28T18:10:04.8151203Z"
+    c.fake.sessions.append({**jf_session("s-tv-new", "dev-tv"), "LastActivityDate": "2026-11-28T18:15:52.0000000Z"})
+    assert [p["id"] for p in c.get("/api/players").json()] == ["dev-web", "dev-tv"]
+    assert c.post("/api/play", json=play_body()).status_code == 204
+    assert [r.url.path for r in c.fake.calls if r.method == "POST"] == ["/Sessions/s-tv-new/Playing"]
+
+
+def test_players_use_the_configured_server_not_a_leftover_row(jf_play):
+    c = jf_play
+    with db.session(c.cfg.db_path) as conn:      # a row from a previous server, sorted first
+        conn.execute("INSERT INTO media_servers(id,name,owned,reachable,base_url,access_token)"
+                     " VALUES('jf:0000','Old',0,1,'https://old.example.test','OLD-TOKEN')")
+    assert len(c.get("/api/players").json()) == 2          # FakeJellyfin fails on any other host
+    r = c.post("/api/play", json={**play_body(), "server_id": "jf:0000"})
+    assert r.status_code == 404 and not [q for q in c.fake.calls if q.url.host != "jf.example.test"]
+
+
+def test_expired_token_signs_in_again_once(jf_play):
+    c = jf_play
+    c.fake.tokens.clear()                                    # the server revoked the stored token
+    assert len(c.get("/api/players").json()) == 2
+    assert c.fake.logins == 2
+    c.fake.tokens.clear()
+    assert c.post("/api/play", json=play_body()).status_code == 204
+    assert c.fake.logins == 3
+    with db.session(c.cfg.db_path) as conn:
+        assert conn.execute("SELECT access_token FROM media_servers WHERE id LIKE 'jf:%'").fetchone()[0] == "TOKEN-3"
+
+
+def _renewal(c, fn):
+    """Run `fn(SyncManager)` on its own loop against the fake server (the app's client is bound to the app's loop)."""
+    import asyncio
+    from movienight.sync import SyncManager
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(c.fake)) as http:
+            return await fn(SyncManager(c.cfg, http, c.app.state.sync.engine))
+    return asyncio.run(run())
+
+
+def test_renewal_without_a_server_id_in_the_reply_uses_server_info(jf_play):
+    c = jf_play
+    c.fake.auth_server_id = False
+    sid = jellyfin.server_key(SERVER_ID)
+    assert _renewal(c, lambda m: m.renew_jellyfin_token(sid, "TOKEN-1")) == "TOKEN-2"
+    assert "/System/Info/Public" in [r.url.path for r in c.fake.calls]
+
+
+def test_concurrent_renewals_sign_in_once(jf_play):
+    import asyncio
+    c = jf_play
+    sid = jellyfin.server_key(SERVER_ID)
+    before = c.fake.logins
+
+    async def both(m):
+        return await asyncio.gather(m.renew_jellyfin_token(sid, "TOKEN-1"), m.renew_jellyfin_token(sid, "TOKEN-1"))
+    a, b = _renewal(c, both)
+    assert a == b == f"TOKEN-{before + 1}" and c.fake.logins == before + 1
