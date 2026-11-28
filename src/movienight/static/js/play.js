@@ -93,15 +93,17 @@ function playerMenu(movie, sources, players, cls) {
       // Jellyfin answers "sent" when the app has not confirmed playback yet (Plex never does).
       say(t(res?.status === 'sent' ? 'play.sent' : 'play.playing', { player: player.name }));
     } catch (e) {
-      // A Jellyfin 502 means the app did not take the command (closed or in the background), not a network problem.
-      const unreachable = serverName() === 'Jellyfin' ? 'play.openApp' : 'play.unreachable';
+      // A Jellyfin 502 is either "the app did not take the command" (closed or in the background) or "the server
+      // is unreachable"; the error code tells them apart. Plex 502s mean the TV was not reachable.
+      const byCode = { 'play.openApp': 'play.openApp', 'play.serverUnreachable': 'play.serverUnreachable' };
+      const unreachable = serverName() === 'Jellyfin' ? (byCode[e.code] || 'play.openApp') : 'play.unreachable';
       say(e.status === 502 ? t(unreachable, { player: player.name }) : t('play.failed', { player: player.name }));
     }
     setTimeout(() => { busy = false; button.replaceChildren(...label()); }, 4000);
   }
 
-  const wrapAndButton = menuControl(sources, cls, (toggle) => [
-    ...ordered.flatMap((p) => playable.map((s) => h('li', null,
+  const itemsFor = (list, toggle) => [
+    ...list.flatMap((p) => playable.map((s) => h('li', null,
       h('button', { type: 'button', class: 'menu__item', onclick: () => start(p, s, toggle) },
         h('span', { text: `${t('play.on', { server: p.name })}${several ? ` (${s.server})` : ''}` }),
         s.resolution ? h('span', { class: 'badge', text: RES[s.resolution] || s.resolution }) : null)))),
@@ -109,13 +111,25 @@ function playerMenu(movie, sources, players, cls) {
       if (several) li.querySelector('span').textContent = `${t('play.web', { server: serverName() })} (${sources[i].server})`;
       return li;
     }),
-  ], label());
+  ];
+  // Jellyfin apps open and close after the page rendered: look again when the menu opens, rebuild if they changed.
+  let shown = ordered.map((p) => p.id).join();
+  const refresh = serverName() === 'Jellyfin' ? async (menu, toggle) => {
+    const fresh = await getPlayers({ maxAge: JELLYFIN_PLAYERS_MAX_AGE });
+    const list = [...fresh].sort((a, b) => (b.id === last) - (a.id === last));
+    const key = list.map((p) => p.id).join();
+    if (key === shown || menu.hidden) return;
+    shown = key;
+    menu.replaceChildren(...itemsFor(list, toggle));
+    menu.querySelector('a, button')?.focus();
+  } : null;
+  const wrapAndButton = menuControl(sources, cls, (toggle) => itemsFor(ordered, toggle), label(), refresh);
   button = wrapAndButton.querySelector('button.btn');
   return wrapAndButton;
 }
 
 // A button that opens a menu (the existing pattern: Escape / outside click close it, focus moves in).
-function menuControl(sources, cls, items, content) {
+function menuControl(sources, cls, items, content, onOpen) {
   const menuId = `play-${Math.random().toString(36).slice(2, 9)}`;
   const menu = h('ul', { class: 'menu', id: menuId, hidden: true }, items((open) => toggle(open)));
   const button = h('button', {
@@ -133,6 +147,7 @@ function menuControl(sources, cls, items, content) {
       document.addEventListener('pointerdown', onOutside);
       wrap.addEventListener('keydown', onKey);
       menu.querySelector('a, button')?.focus();
+      onOpen?.(menu, toggle);
     } else {
       document.removeEventListener('pointerdown', onOutside);
       wrap.removeEventListener('keydown', onKey);

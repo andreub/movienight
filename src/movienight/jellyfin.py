@@ -1,6 +1,6 @@
 """Jellyfin: sign in with a user name and password, read the movie library, mark items played, fetch
-images, and start a movie on another Jellyfin client (remote control). Mirrors plex.py and returns the same normalised item dict. Tokens and passwords are never
-logged and never put in a URL (they travel in the Authorization header only).
+images, and start a movie on another Jellyfin client (remote control). Mirrors plex.py and returns the
+same normalised item dict. Tokens and passwords are never logged and never put in a URL (they travel in the Authorization header only).
 
 Endpoints (Jellyfin 12.4 API, also present in 10.8-10.11 unless noted):
   GET    /System/Info/Public                      server id, name, version (no auth)
@@ -263,23 +263,27 @@ async def get_sessions(client: httpx.AsyncClient, base: str, device_id: str, tok
     return sorted(by_device.values(), key=lambda s: s.name.lower())
 
 
-def _now_playing(sessions: list[dict], session_id: str) -> tuple[str, int] | None:
-    """(item id, position ticks) the session is playing, or None."""
+def _now_playing(sessions: list[dict], session_id: str) -> tuple[str, int, bool] | None:
+    """(item id, position ticks, paused) the session is playing, or None."""
     s = next((s for s in sessions if s.get("Id") == session_id), None)
     item = (s or {}).get("NowPlayingItem") or {}
     if not item.get("Id"):
         return None
-    return str(item["Id"]), int(((s or {}).get("PlayState") or {}).get("PositionTicks") or 0)
+    state = (s or {}).get("PlayState") or {}
+    return str(item["Id"]), int(state.get("PositionTicks") or 0), bool(state.get("IsPaused"))
 
 
-def _started(before: tuple[str, int] | None, after: tuple[str, int] | None) -> bool:
+def _started(before: tuple[str, int, bool] | None, after: tuple[str, int, bool] | None) -> bool:
     """Whether the session is playing something new: another item (a server with cinema intros plays a
-    preroll first), or the same one from an earlier position (it was already playing and restarted)."""
+    preroll first), the same one from an earlier position (it restarted), or the same one that was paused
+    or still at the very start and is now running."""
     if after is None:
         return False
     if before is None or after[0] != before[0]:
         return True
-    return after[1] < before[1]
+    if after[1] < before[1]:
+        return True
+    return (before[2] or before[1] == 0) and not after[2] and after[1] > before[1]
 
 
 async def play_now(client: httpx.AsyncClient, base: str, device_id: str, token: str, user_id: str,
@@ -288,16 +292,19 @@ async def play_now(client: httpx.AsyncClient, base: str, device_id: str, token: 
     server accepted the command but the client has not confirmed yet (a cold TV app can be slow). Raises httpx
     errors from the PlayNow call (401 = token gone, 404 = session gone)."""
     before = _now_playing(await _sessions_raw(client, base, device_id, token, user_id), session.id)
-    r =await client.post(f"{base}/Sessions/{quote(session.id, safe='')}/Playing",
+    r = await client.post(f"{base}/Sessions/{quote(session.id, safe='')}/Playing",
                           params={"playCommand": "PlayNow", "itemIds": item_id},
                           headers=auth_header(device_id, token), timeout=SESSION_TIMEOUT)
     r.raise_for_status()
     deadline = time.monotonic() + PLAY_CONFIRM_SECONDS
-    while time.monotonic() < deadline:
-        await asyncio.sleep(PLAY_POLL_SECONDS)
-        try:
-            sessions = await _sessions_raw(client, base, device_id, token, user_id)
-        except httpx.HTTPError:
+    while (left := deadline - time.monotonic()) > 0:
+        await asyncio.sleep(min(PLAY_POLL_SECONDS, left))
+        left = deadline - time.monotonic()
+        if left <= 0:
+            break
+        try:                                    # one slow poll must not stretch the overall wait
+            sessions = await asyncio.wait_for(_sessions_raw(client, base, device_id, token, user_id), left)
+        except (httpx.HTTPError, TimeoutError):
             continue
         if _started(before, _now_playing(sessions, session.id)):
             return "playing"

@@ -39,9 +39,10 @@ function announceNewVersion() {
 }
 
 export class ApiError extends Error {
-  constructor(status, detail) {
+  constructor(status, detail, code) {
     super(detail);
     this.status = status;
+    this.code = code;
     this.detail = detail;
   }
 }
@@ -70,7 +71,7 @@ async function request(method, path, { params, json, form } = {}) {
   if (MOCK) {
     mock ??= await import('/static/mock.js');
     const res = await mock.handle(method, path, params || {}, json ?? form, MOCK);
-    if (res.status >= 400) throw new ApiError(res.status, detailOf(res.body, res.status));
+    if (res.status >= 400) throw new ApiError(res.status, detailOf(res.body, res.status), res.body?.code);
     return res.body;
   }
   let res;
@@ -87,7 +88,7 @@ async function request(method, path, { params, json, form } = {}) {
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     sessionEnded(res.status);
-    throw new ApiError(res.status, detailOf(data, res.status));
+    throw new ApiError(res.status, detailOf(data, res.status), data?.code);
   }
   return data;
 }
@@ -214,7 +215,7 @@ export async function* chatStream(messages, signal) {
   if (!res.ok) {
     sessionEnded(res.status);
     const data = await res.json().catch(() => null);
-    throw new ApiError(res.status, detailOf(data, res.status));
+    throw new ApiError(res.status, detailOf(data, res.status), data?.code);
   }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();

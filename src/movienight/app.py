@@ -759,7 +759,7 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
         except httpx.HTTPStatusError as e:
             if e.response.status_code != 401:
                 raise
-            token = await sync_mgr().renew_jellyfin_token(login.server_id)
+            token = await sync_mgr().renew_jellyfin_token(login.server_id, login.token)
             if not token:
                 raise
             return await call(token)

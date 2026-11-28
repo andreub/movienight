@@ -53,6 +53,7 @@ class FakeJellyfin:
         self.sessions: list[dict] = []  # GET /Sessions
         self.play_status = 204          # POST /Sessions/{id}/Playing
         self.play_starts = True         # after PlayNow the session reports something playing
+        self.auth_server_id = True      # False: the sign-in reply has no ServerId (seen on some servers)
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.calls.append(request)
@@ -69,8 +70,12 @@ class FakeJellyfin:
             self.logins += 1
             token = f"TOKEN-{self.logins}"
             self.tokens.add(token)
-            return httpx.Response(200, json={"AccessToken": token, "ServerId": SERVER_ID,
-                                             "User": {"Id": USER_ID, "Name": "Viewer", "ServerId": SERVER_ID}})
+            reply = {"AccessToken": token, "User": {"Id": USER_ID, "Name": "Viewer", "ServerId": SERVER_ID}}
+            if self.auth_server_id:
+                reply["ServerId"] = SERVER_ID
+            else:
+                reply["User"].pop("ServerId")
+            return httpx.Response(200, json=reply)
         token = self.token_of(request)
         if token not in self.tokens:
             return httpx.Response(401)
@@ -642,11 +647,25 @@ def test_play_ignored_while_something_else_plays_is_not_confirmed(jf_play):
 
 
 def test_started_detects_a_new_item_or_a_restart():
-    assert jellyfin._started(None, ("a1", 0))
-    assert jellyfin._started(("old", 5_000), ("preroll", 0))
-    assert jellyfin._started(("a1", 9_000_000), ("a1", 10_000))        # same film, restarted
-    assert not jellyfin._started(("a1", 10_000), ("a1", 9_000_000))    # same film, still running
-    assert not jellyfin._started(("a1", 0), None)
+    assert jellyfin._started(None, ("a1", 0, False))
+    assert jellyfin._started(("old", 5_000, False), ("preroll", 0, False))
+    assert jellyfin._started(("a1", 9_000_000, False), ("a1", 10_000, False))   # same film, restarted
+    assert not jellyfin._started(("a1", 10_000, False), ("a1", 9_000_000, False))   # same film, still running
+    assert not jellyfin._started(("a1", 0, False), None)
+
+
+def test_started_same_film_at_the_start_or_paused():
+    assert jellyfin._started(("a1", 0, False), ("a1", 5_000_000, False))     # loaded at 0, now advancing
+    assert jellyfin._started(("a1", 3_000_000, True), ("a1", 3_100_000, False))   # was paused, now running
+    assert not jellyfin._started(("a1", 0, False), ("a1", 0, False))          # nothing moved yet
+    assert not jellyfin._started(("a1", 3_000_000, True), ("a1", 3_000_000, True))   # still paused
+    assert not jellyfin._started(("a1", 3_000_000, False), ("a1", 3_100_000, False))  # was playing, plain progress
+
+
+def test_now_playing_reads_position_and_pause():
+    s = [{"Id": "s1", "NowPlayingItem": {"Id": "a1"}, "PlayState": {"PositionTicks": 7, "IsPaused": True}}]
+    assert jellyfin._now_playing(s, "s1") == ("a1", 7, True)
+    assert jellyfin._now_playing([{"Id": "s1", "NowPlayingItem": {"Id": "a1"}}], "s1") == ("a1", 0, False)
 
 
 def test_play_reports_502_when_the_app_refuses(jf_play):
@@ -686,3 +705,34 @@ def test_expired_token_signs_in_again_once(jf_play):
     assert c.fake.logins == 3
     with db.session(c.cfg.db_path) as conn:
         assert conn.execute("SELECT access_token FROM media_servers WHERE id LIKE 'jf:%'").fetchone()[0] == "TOKEN-3"
+
+
+def _renewal(c, fn):
+    """Run `fn(SyncManager)` on its own loop against the fake server (the app's client is bound to the app's loop)."""
+    import asyncio
+    from movienight.sync import SyncManager
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(c.fake)) as http:
+            return await fn(SyncManager(c.cfg, http, c.app.state.sync.engine))
+    return asyncio.run(run())
+
+
+def test_renewal_without_a_server_id_in_the_reply_uses_server_info(jf_play):
+    c = jf_play
+    c.fake.auth_server_id = False
+    sid = jellyfin.server_key(SERVER_ID)
+    assert _renewal(c, lambda m: m.renew_jellyfin_token(sid, "TOKEN-1")) == "TOKEN-2"
+    assert "/System/Info/Public" in [r.url.path for r in c.fake.calls]
+
+
+def test_concurrent_renewals_sign_in_once(jf_play):
+    import asyncio
+    c = jf_play
+    sid = jellyfin.server_key(SERVER_ID)
+    before = c.fake.logins
+
+    async def both(m):
+        return await asyncio.gather(m.renew_jellyfin_token(sid, "TOKEN-1"), m.renew_jellyfin_token(sid, "TOKEN-1"))
+    a, b = _renewal(c, both)
+    assert a == b == f"TOKEN-{before + 1}" and c.fake.logins == before + 1

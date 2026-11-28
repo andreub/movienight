@@ -336,6 +336,7 @@
  "play.openApp": "Abre Jellyfin en {player} y vuelve a intentarlo",
  "play.playing": "Reproduciendo en {player}",
  "play.sent": "Enviada a {player}",
+ "play.serverUnreachable": "No se ha podido contactar con el servidor de Jellyfin",
  "play.starting": "Iniciando en {player}…",
  "play.unreachable": "No se puede conectar con {player}",
  "play.web": "Abrir en {server} Web",
