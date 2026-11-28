@@ -513,6 +513,9 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
         if st.jellyfin_login is None:
             return RedirectResponse("/login", status_code=303)
         url = st.jellyfin_login.approve_url
+        if url is None:                  # the server URL is internal (e.g. http://jellyfin:8096): no link to it
+            return _code_page(auth.safe_next(next), i18n.request_lang(request), endpoint="/login/jellyfin/code",
+                              go_key="code.goJellyfinApp")
         return _code_page(auth.safe_next(next), i18n.request_lang(request), endpoint="/login/jellyfin/code",
                           go_key="code.goJellyfin", link_url=url, link_text=url.split("://", 1)[-1])
 

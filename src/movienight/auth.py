@@ -40,6 +40,7 @@ CODE_POLL_SECONDS = 1.5                 # plex.tv is asked about a code at most 
 CODE_STARTS_PER_MINUTE = 20             # new TV codes per minute, all clients together
 CODE_STARTS_PER_CLIENT = 5              # ... and per client address, so one client cannot use them all up
 MAX_REVOKED = 1000                      # revoked session ids kept (until their cookie expires anyway)
+NAME_MAX = 80                           # a display name is kept in the session cookie up to this length
 
 log = logging.getLogger(__name__)
 
@@ -344,19 +345,23 @@ class JellyfinLogin:
     def __init__(self, base: str, http: httpx.AsyncClient, allowed: set[str], jf_api):
         self.base = base.rstrip("/")
         self.http = http
-        self.allowed = allowed
+        self.allowed = {a[:NAME_MAX] for a in allowed}       # names are compared as the session keeps them
         self.jf = jf_api
         self._codes: dict[str, dict] = {}                    # handle -> secret, device, nonce, next, expires
         self._code_starts: list[float] = []
         self._client_starts: dict[str, list[float]] = {}     # the same, per client address
 
     @property
-    def approve_url(self) -> str:
-        """Where a signed-in user enters the code in Jellyfin Web."""
+    def approve_url(self) -> str | None:
+        """Where a signed-in user enters the code in Jellyfin Web, or None when the server URL looks
+        reachable from the backend only (localhost, a compose service name): a phone could not open it."""
+        host = (urllib.parse.urlsplit(self.base).hostname or "").lower()
+        if host == "localhost" or host.startswith("127.") or host == "::1" or "." not in host and ":" not in host:
+            return None
         return self.base + "/web/#/quickconnect"
 
     def allows(self, user_id: str, name: str) -> bool:
-        return bool({user_id.lower(), name.lower()} & self.allowed)
+        return bool({user_id.lower(), name[:NAME_MAX].lower()} & self.allowed)
 
     def _take_start(self, client: str) -> None:
         now = time.time()
@@ -401,27 +406,42 @@ class JellyfinLogin:
         if now - item["checked"] < CODE_POLL_SECONDS:
             return None
         item["checked"] = now
+        # A passing failure (Jellyfin restarting, a timeout, a 5xx) keeps the code pending: the user may
+        # approve it meanwhile, and the code's own expiry still ends the wait.
         try:
             approved = await self.jf.quick_connect_approved(self.http, self.base, item["device"], item["secret"])
         except httpx.HTTPStatusError as e:
-            if e.response.status_code == 404:                # Jellyfin already forgot it
+            status = e.response.status_code
+            if status == 404:                                # Jellyfin already forgot it
                 self._codes.pop(handle, None)
                 raise CodeExpired("This code expired. Get a new one.") from e
-            raise
+            if status in (401, 403):                         # turned off since the code was given
+                self._codes.pop(handle, None)
+                raise LoginError("Quick Connect is turned off on the Jellyfin server") from e
+            log.warning("Jellyfin Quick Connect check failed (HTTP %s); still waiting", status)
+            return None
+        except httpx.TransportError as e:
+            log.warning("Jellyfin Quick Connect check failed (%s); still waiting", type(e).__name__)
+            return None
         if not approved:
             return None
-        self._codes.pop(handle, None)                        # single use
         try:
             user = await self.jf.quick_connect_sign_in(self.http, self.base, item["device"], item["secret"])
-        except self.jf.AuthError as e:
+        except self.jf.AuthError as e:                       # a definite no: the code is done
+            self._codes.pop(handle, None)
             raise LoginError("Jellyfin did not confirm the sign-in. Try again.") from e
+        except (httpx.TransportError, httpx.HTTPStatusError) as e:   # keep the approval: the next poll retries
+            log.warning("Jellyfin Quick Connect sign-in failed (%s); will retry", type(e).__name__)
+            return None
+        self._codes.pop(handle, None)                        # single use
         try:
             await self.jf.logout(self.http, self.base, item["device"], user["token"])
         except httpx.HTTPError as e:                         # harmless: it shows up under Dashboard > Devices
             log.warning("could not end the Jellyfin login session: %s", type(e).__name__)
-        if not self.allows(user["user_id"], user["name"]):
+        name = user["name"][:NAME_MAX]                       # what the session keeps, and _session_ok checks
+        if not self.allows(user["user_id"], name):
             raise LoginError("This Jellyfin user is not allowed to use MovieNight")
-        return Session("jellyfin:" + user["user_id"], user["name"][:80]), item["next"]
+        return Session("jellyfin:" + user["user_id"], name), item["next"]
 
 
 def is_owner(account: dict, owner: str) -> bool:

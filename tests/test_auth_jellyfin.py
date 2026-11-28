@@ -30,6 +30,15 @@ class QuickConnectJellyfin(FakeJellyfin):
         self.requests: dict[str, dict] = {}   # secret -> {"device", "user"}; user None = not approved yet
         self.logged_out: list[str] = []
         self.qc_devices: list[str] = []
+        self.connect_failures: list = []     # served (an int = HTTP status, else raised) before the real answer
+        self.sign_in_failures: list = []     # the same, for AuthenticateWithQuickConnect
+
+    @staticmethod
+    def _failure(queue, request):
+        f = queue.pop(0)
+        if isinstance(f, int):
+            return httpx.Response(f)
+        raise f("fake failure", request=request) if isinstance(f, type) else f
 
     def approve(self, user=(USER_ID, "Viewer")):
         for r in self.requests.values():
@@ -50,10 +59,14 @@ class QuickConnectJellyfin(FakeJellyfin):
                                              "DeviceId": device_of(request), "Authenticated": False})
         if path == "/QuickConnect/Connect":
             self.calls.append(request)
+            if self.connect_failures:
+                return self._failure(self.connect_failures, request)
             r = self.requests.get(request.url.params.get("secret", ""))
             return httpx.Response(200, json={"Authenticated": r["user"] is not None}) if r else httpx.Response(404)
         if path == "/Users/AuthenticateWithQuickConnect" and method == "POST":
             self.calls.append(request)
+            if self.sign_in_failures:
+                return self._failure(self.sign_in_failures, request)
             r = self.requests.pop(json.loads(request.content).get("Secret", ""), None)
             if not r or r["user"] is None:
                 return httpx.Response(400)
@@ -226,3 +239,78 @@ def test_off_unless_asked(tmp_path, monkeypatch):
     with client:
         assert client.app.state.jellyfin_login is None
         assert client.get("/login/jellyfin").headers["location"] == "/login"
+
+
+# --------------------------------------------------------------------------- review fixes (#99)
+
+def test_long_names_stay_signed_in(tmp_path, monkeypatch):
+    long_name = "A" * 120
+    client, fake, _ = make(tmp_path, monkeypatch, jellyfin_allowed_users=long_name)
+    with client:
+        d = start_code(client)
+        fake.approve((OTHER_ID, long_name))
+        assert client.get(f"/login/jellyfin/code/{d['id']}").json()["status"] == "ok"
+        assert client.get("/api/status").status_code == 200        # no loop back to /login
+        assert client.get("/api/me").json()["name"] == long_name[:auth.NAME_MAX]
+
+
+@pytest.mark.parametrize("failure", [503, httpx.ConnectTimeout])
+def test_a_passing_error_while_waiting_keeps_the_code(tmp_path, monkeypatch, failure):
+    client, fake, _ = make(tmp_path, monkeypatch)
+    with client:
+        d = start_code(client)
+        fake.connect_failures = [failure]
+        r = client.get(f"/login/jellyfin/code/{d['id']}")
+        assert r.status_code == 200 and r.json() == {"status": "pending"}
+        fake.approve()
+        assert client.get(f"/login/jellyfin/code/{d['id']}").json()["status"] == "ok"
+
+
+@pytest.mark.parametrize("failure", [502, httpx.ReadTimeout])
+def test_an_approval_survives_a_failed_exchange(tmp_path, monkeypatch, failure):
+    client, fake, _ = make(tmp_path, monkeypatch)
+    with client:
+        d = start_code(client)
+        fake.approve()
+        fake.sign_in_failures = [failure]
+        r = client.get(f"/login/jellyfin/code/{d['id']}")
+        assert r.status_code == 200 and r.json() == {"status": "pending"}
+        r = client.get(f"/login/jellyfin/code/{d['id']}")           # the approval is still there
+        assert r.json()["status"] == "ok" and client.get("/api/me").json()["name"] == "Viewer"
+
+
+def test_a_refused_exchange_ends_the_code(tmp_path, monkeypatch):
+    client, fake, _ = make(tmp_path, monkeypatch)
+    with client:
+        d = start_code(client)
+        fake.approve()
+        fake.sign_in_failures = [401]
+        r = client.get(f"/login/jellyfin/code/{d['id']}")
+        assert r.status_code == 403 and r.json()["status"] == "denied"
+        assert client.get(f"/login/jellyfin/code/{d['id']}").status_code == 410
+
+
+def test_quick_connect_turned_off_while_waiting(tmp_path, monkeypatch):
+    client, fake, _ = make(tmp_path, monkeypatch)
+    with client:
+        d = start_code(client)
+        fake.connect_failures = [403]
+        r = client.get(f"/login/jellyfin/code/{d['id']}")
+        assert r.status_code == 403 and "Quick Connect is turned off" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("base, link", [
+    ("https://jf.example.test", True), ("http://192.168.1.20:8096", True), ("http://[fd00::5]:8096", True),
+    ("http://jellyfin:8096", False), ("http://localhost:8096", False), ("http://127.0.0.1:8096", False),
+])
+def test_approve_link_only_for_reachable_hosts(base, link):
+    login = auth.JellyfinLogin(base, None, set(), None)
+    assert (login.approve_url == base + "/web/#/quickconnect") is link
+
+
+def test_code_page_without_link_for_an_internal_url(tmp_path, monkeypatch):
+    client, _, _ = make(tmp_path, monkeypatch)
+    with client:
+        client.app.state.jellyfin_login.base = "http://jellyfin:8096"
+        page = client.get("/login/jellyfin").text
+        assert "open Settings › Quick Connect and enter this code" in page and "jellyfin:8096" not in page

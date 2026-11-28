@@ -458,7 +458,8 @@ code to enter at plex.tv/link on a phone that is already signed in to Plex (same
 
 With Jellyfin the default is "Sign in with Jellyfin (Quick Connect)" (`MOVIENIGHT_LOGIN=jellyfin`): MovieNight
 shows a 6-digit code, you enter it in a Jellyfin app where you are already signed in (Settings › Quick
-Connect, or `<MOVIENIGHT_JELLYFIN_URL>/web/#/quickconnect`), and the page signs in by itself. Only
+Connect, or `<MOVIENIGHT_JELLYFIN_URL>/web/#/quickconnect`; that link is left out when the URL is internal,
+like `localhost` or a compose service name), and the page signs in by itself. Only
 `MOVIENIGHT_JELLYFIN_USER` gets in, unless `MOVIENIGHT_JELLYFIN_ALLOWED_USERS` lists other user names or
 ids. Quick Connect must be on in the Jellyfin dashboard (General › Quick Connect). Each sign-in uses its
 own Jellyfin device, and MovieNight signs that device out as soon as it knows who you are: nothing is

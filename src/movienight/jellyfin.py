@@ -5,7 +5,6 @@ logged and never put in a URL (they travel in the Authorization header only).
 Endpoints (Jellyfin 12.4 API, also present in 10.8-10.11 unless noted):
   GET    /System/Info/Public                      server id, name, version (no auth)
   POST   /Users/AuthenticateByName                {"Username", "Pw"} -> AccessToken, User.Id, ServerId
-  GET    /QuickConnect/Enabled                    true/false (no auth)
   POST   /QuickConnect/Initiate                   -> {Secret, Code} (no token; GET on 10.8; 401 = turned off)
   GET    /QuickConnect/Connect?secret=...         -> {Authenticated}; 404 = unknown or expired
   POST   /Users/AuthenticateWithQuickConnect      {"Secret"} -> same answer as AuthenticateByName
@@ -90,13 +89,6 @@ def _signed_in(d: dict, fallback_name: str = "") -> dict:
 
 class QuickConnectOff(AuthError):
     """Quick Connect is turned off on the Jellyfin server (Dashboard > General)."""
-
-
-async def quick_connect_enabled(client: httpx.AsyncClient, base: str) -> bool:
-    r = await client.get(base + "/QuickConnect/Enabled", headers={"Accept": "application/json"},
-                         timeout=API_TIMEOUT)
-    r.raise_for_status()
-    return r.json() is True
 
 
 async def quick_connect_initiate(client: httpx.AsyncClient, base: str, device_id: str) -> dict:
