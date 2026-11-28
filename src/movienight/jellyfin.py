@@ -1,10 +1,15 @@
-"""Jellyfin: sign in with a user name and password, read the movie library, mark items played, fetch
-images, and start a movie on another Jellyfin client (remote control). Mirrors plex.py and returns the
-same normalised item dict. Tokens and passwords are never logged and never put in a URL (they travel in the Authorization header only).
+"""Jellyfin: sign in with a user name and password (or Quick Connect, for the app login), read the movie
+library, mark items played, fetch images, and start a movie on another Jellyfin client (remote control).
+Mirrors plex.py and returns the same normalised item dict. Tokens and passwords are never logged and never
+put in a URL (they travel in the Authorization header only).
 
 Endpoints (Jellyfin 12.4 API, also present in 10.8-10.11 unless noted):
   GET    /System/Info/Public                      server id, name, version (no auth)
   POST   /Users/AuthenticateByName                {"Username", "Pw"} -> AccessToken, User.Id, ServerId
+  POST   /QuickConnect/Initiate                   -> {Secret, Code} (no token; GET on 10.8; 401 = turned off)
+  GET    /QuickConnect/Connect?secret=...         -> {Authenticated}; 404 = unknown or expired
+  POST   /Users/AuthenticateWithQuickConnect      {"Secret"} -> same answer as AuthenticateByName
+  POST   /Sessions/Logout                         ends the session of the token that calls it
   GET    /Items?userId=...&includeItemTypes=Movie&recursive=true&fields=...   paged with startIndex/limit
   POST   /UserPlayedItems/{itemId}?userId=...     mark played (10.9+); DELETE = unplayed
   POST   /Users/{userId}/PlayedItems/{itemId}     same on 10.8 (kept, obsolete, on newer servers)
@@ -75,13 +80,65 @@ async def authenticate(client: httpx.AsyncClient, base: str, device_id: str, use
     if r.status_code in (400, 401, 403):
         raise AuthError("Jellyfin rejected the user name or password (MOVIENIGHT_JELLYFIN_USER/PASSWORD)")
     r.raise_for_status()
-    d = r.json()
+    return _signed_in(r.json(), user)
+
+
+def _signed_in(d: dict, fallback_name: str = "") -> dict:
+    """An AuthenticationResult -> {"token", "user_id", "name", "server_id"}."""
     u = d.get("User") or {}
     token = d.get("AccessToken") or ""
     if not token or not u.get("Id"):
         raise AuthError("Jellyfin answered the sign-in without a token")
-    return {"token": token, "user_id": str(u["Id"]), "name": u.get("Name") or user,
+    return {"token": token, "user_id": str(u["Id"]), "name": u.get("Name") or fallback_name,
             "server_id": str(d.get("ServerId") or u.get("ServerId") or "")}
+
+
+# --------------------------------------------------------------------------- Quick Connect (app login)
+# The secret is the one credential here that travels in a URL (the API takes it as a query parameter);
+# it is short-lived, single use, and httpx request logging is turned off (app.py).
+
+class QuickConnectOff(AuthError):
+    """Quick Connect is turned off on the Jellyfin server (Dashboard > General)."""
+
+
+async def quick_connect_initiate(client: httpx.AsyncClient, base: str, device_id: str) -> dict:
+    """A new request: {"secret", "code"}. The code is what the user types in Jellyfin; the secret stays here."""
+    h = auth_header(device_id)
+    r = await client.post(base + "/QuickConnect/Initiate", headers=h, timeout=API_TIMEOUT)
+    if r.status_code in (404, 405):                 # Jellyfin 10.8: GET
+        r = await client.get(base + "/QuickConnect/Initiate", headers=h, timeout=API_TIMEOUT)
+    if r.status_code in (401, 403):
+        raise QuickConnectOff("Quick Connect is turned off on the Jellyfin server")
+    r.raise_for_status()
+    d = r.json()
+    secret, code = str(d.get("Secret") or ""), str(d.get("Code") or "")
+    if not secret or not code:
+        raise AuthError("Jellyfin answered Quick Connect without a code")
+    return {"secret": secret, "code": code}
+
+
+async def quick_connect_approved(client: httpx.AsyncClient, base: str, device_id: str, secret: str) -> bool:
+    """Whether the user entered the code yet. Raises httpx.HTTPStatusError (404 = unknown or expired)."""
+    r = await client.get(base + "/QuickConnect/Connect", params={"secret": secret},
+                         headers=auth_header(device_id), timeout=API_TIMEOUT)
+    r.raise_for_status()
+    return bool(r.json().get("Authenticated"))
+
+
+async def quick_connect_sign_in(client: httpx.AsyncClient, base: str, device_id: str, secret: str) -> dict:
+    """Trade an approved secret for a session: same answer as `authenticate`. Raises AuthError if refused."""
+    r = await client.post(base + "/Users/AuthenticateWithQuickConnect", json={"Secret": secret},
+                          headers=auth_header(device_id), timeout=API_TIMEOUT)
+    if r.status_code in (400, 401, 403, 404):
+        raise AuthError("Jellyfin did not accept the Quick Connect code")
+    r.raise_for_status()
+    return _signed_in(r.json())
+
+
+async def logout(client: httpx.AsyncClient, base: str, device_id: str, token: str) -> None:
+    """End this token's session on the server (so a login leaves no device behind)."""
+    r = await client.post(base + "/Sessions/Logout", headers=auth_header(device_id, token), timeout=API_TIMEOUT)
+    r.raise_for_status()
 
 
 # --------------------------------------------------------------------------- library

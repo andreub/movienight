@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -20,6 +21,16 @@ def _seconds(value: str | None, default: float) -> float:
         return default
 
 
+_GUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def login_key(value: str) -> str:
+    """A user name or id as compared by the login allow-list: lower-cased, and an id written as a GUID with
+    dashes becomes the 32 hex digits Jellyfin itself returns."""
+    v = value.strip().lower()
+    return v.replace("-", "") if _GUID.fullmatch(v) else v
+
+
 @dataclass(frozen=True)
 class Config:
     data_dir: Path = Path("./data")
@@ -29,7 +40,7 @@ class Config:
     plex_token: str = ""
     sync_hours: float = 6.0
     sync_on_start: bool = True
-    login: str = ""              # comma-separated: plex, oidc; "none" = no login at all
+    login: str = ""              # comma-separated: plex, jellyfin, oidc; "none" = no login at all
     plex_owner: str = ""         # Plex account id, username or email allowed to sign in
     oidc_name: str = "Single sign-on"
     oidc_issuer: str = ""
@@ -41,10 +52,12 @@ class Config:
     push_lb_backfill: bool = False   # opt in: also push the Letterboxd history that existed before (paced, a batch per sync)
     plex_history_pace: float = 6.0   # seconds between plex.tv history writes (it rate-limits; slower is safer)
     media_server: str = "plex"     # which library the app reads: plex | jellyfin (one at a time)
-    jellyfin_url: str = ""
+    jellyfin_url: str = ""           # where the backend reaches Jellyfin (API calls)
+    jellyfin_public_url: str = ""    # where browsers reach it (links); empty = jellyfin_url
     jellyfin_user: str = ""
     jellyfin_password: str = field(default="", repr=False)
     jellyfin_watched: bool = True    # films played in Jellyfin count as watched
+    jellyfin_allowed_users: str = "" # Jellyfin login: user names or ids allowed in (empty = MOVIENIGHT_JELLYFIN_USER)
     cast_hosts: str = ""             # comma-separated IPs/hostnames of Cast devices (TVs) to look for
     completionist: bool = True       # the Complete tab: sagas/franchises/series discovered from TMDB (extra lookups)
     seerr_url: str = ""              # Overseerr / Jellyseerr API base (…/api/v1): each user connects their account
@@ -55,7 +68,12 @@ class Config:
                              f" (got {self.media_server[:40]!r})")
         if self.media_server != "plex" and "plex" in self._asked:
             raise ValueError("MOVIENIGHT_LOGIN=plex needs MOVIENIGHT_MEDIA_SERVER=plex; with Jellyfin use"
-                             " OIDC (MOVIENIGHT_OIDC_ISSUER/CLIENT_ID) or MOVIENIGHT_LOGIN=none")
+                             " MOVIENIGHT_LOGIN=jellyfin, OIDC (MOVIENIGHT_OIDC_ISSUER/CLIENT_ID) or MOVIENIGHT_LOGIN=none")
+        if self.media_server != "jellyfin" and "jellyfin" in self._asked:
+            raise ValueError("MOVIENIGHT_LOGIN=jellyfin needs MOVIENIGHT_MEDIA_SERVER=jellyfin")
+        if self.jellyfin_public_url and not self.jellyfin_public_url.startswith(("http://", "https://")):
+            raise ValueError("MOVIENIGHT_JELLYFIN_PUBLIC_URL must start with http:// or https://"
+                             f" (got {self.jellyfin_public_url[:60]!r})")
 
     @property
     def _asked(self) -> set[str]:
@@ -69,12 +87,13 @@ class Config:
             return set()
         if self.oidc_issuer:
             asked.add("oidc")
-        return {m for m in asked if (m == "plex" and self.media_server == "plex") or (m == "oidc" and self.oidc_issuer)}
+        return {m for m in asked if (m == "plex" and self.media_server == "plex") or (m == "oidc" and self.oidc_issuer)
+                or (m == "jellyfin" and self.media_server == "jellyfin" and self.jellyfin_url)}
 
     @property
     def login_required(self) -> bool:
-        """Whether the app must refuse to run open. With Jellyfin there is no media-server login, so
-        unless MOVIENIGHT_LOGIN=none says otherwise a missing OIDC setup means 503, never open."""
+        """Whether the app must refuse to run open. With Jellyfin, unless MOVIENIGHT_LOGIN=none says otherwise,
+        a login that cannot run (no MOVIENIGHT_JELLYFIN_URL, OIDC without a client id) means 503, never open."""
         if self.login_methods:
             return True
         return self.media_server != "plex" and "none" not in self._asked
@@ -82,6 +101,12 @@ class Config:
     @property
     def jellyfin_configured(self) -> bool:
         return bool(self.jellyfin_url and self.jellyfin_user and self.jellyfin_password)
+
+    @property
+    def jellyfin_login_users(self) -> set[str]:
+        """Who the Jellyfin login lets in: user names or ids, lower-cased."""
+        names = self.jellyfin_allowed_users or self.jellyfin_user
+        return {login_key(n) for n in names.split(",") if n.strip()}
 
     @property
     def seerr_configured(self) -> bool:
@@ -116,8 +141,8 @@ class Config:
             tmdb_token=(env.get("MOVIENIGHT_TMDB_TOKEN") or "").strip(),
             plex_token=(env.get("MOVIENIGHT_PLEX_TOKEN") or "").strip(),
             sync_hours=hours,
-            # Plex: sign in with Plex by default. Jellyfin has no login of its own (OIDC or none).
-            login=(env.get("MOVIENIGHT_LOGIN") or ("plex" if media == "plex" else "")).strip().lower(),
+            # The media server's own sign-in by default: Plex PIN, or Jellyfin Quick Connect.
+            login=(env.get("MOVIENIGHT_LOGIN") or media).strip().lower(),
             plex_owner=(env.get("MOVIENIGHT_PLEX_OWNER") or "").strip(),
             oidc_name=(env.get("MOVIENIGHT_OIDC_NAME") or "Single sign-on").strip()[:40],
             oidc_issuer=(env.get("MOVIENIGHT_OIDC_ISSUER") or "").strip(),
@@ -130,9 +155,11 @@ class Config:
             plex_history_pace=_seconds(env.get("MOVIENIGHT_PLEX_HISTORY_PACE"), 6.0),
             media_server=media,
             jellyfin_url=(env.get("MOVIENIGHT_JELLYFIN_URL") or "").strip().rstrip("/"),
+            jellyfin_public_url=(env.get("MOVIENIGHT_JELLYFIN_PUBLIC_URL") or "").strip().rstrip("/"),
             jellyfin_user=(env.get("MOVIENIGHT_JELLYFIN_USER") or "").strip(),
             jellyfin_password=env.get("MOVIENIGHT_JELLYFIN_PASSWORD") or "",
             jellyfin_watched=jf_watched not in ("0", "false", "no"),
+            jellyfin_allowed_users=(env.get("MOVIENIGHT_JELLYFIN_ALLOWED_USERS") or "").strip(),
             cast_hosts=(env.get("MOVIENIGHT_CAST_HOSTS") or "").strip(),
             completionist=(env.get("MOVIENIGHT_COMPLETIONIST") or "").strip().lower() not in ("0", "false", "no"),
             seerr_url=(env.get("MOVIENIGHT_SEERR_URL") or "").strip().rstrip("/"),

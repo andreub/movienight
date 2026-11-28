@@ -219,6 +219,29 @@ def test_web_url():
     assert jellyfin.web_url(BASE + "/", "jf:f00dcafe", "a1") == f"{BASE}/web/#/details?id=a1&serverId=f00dcafe"
 
 
+def test_public_url_is_for_links_only(tmp_path):
+    """MOVIENIGHT_JELLYFIN_PUBLIC_URL changes the links browsers open; every API call still goes to
+    MOVIENIGHT_JELLYFIN_URL (FakeJellyfin raises on any other host)."""
+    public = "https://media.example.org"
+    fake = FakeJellyfin()
+    cfg = jf_cfg(tmp_path, push_seen=True, jellyfin_public_url=public)
+    with TestClient(create_app(cfg, transport=httpx.MockTransport(fake))) as c:
+        seed_history(cfg.db_path)
+        assert run_sync(c)["sync"]["error"] is None
+        by = items_by_title(c)
+        assert by["Crime Two"]["plex"][0]["url"] == f"{public}/web/#/details?id=a1&serverId=f00dcafe"
+        movie = by["No Ids Movie"]["id"]
+        assert c.get(f"/api/image/{movie}/poster").status_code == 200
+        assert c.post(f"/api/movies/{mid(c, 'Crime Two')}/seen", json={"seen": True}).status_code == 200
+        assert {r.url.host for r in fake.calls} == {"jf.example.test"}
+        assert fake.paths("/UserPlayedItems/")
+
+
+def test_public_url_must_be_http():
+    with pytest.raises(ValueError, match="MOVIENIGHT_JELLYFIN_PUBLIC_URL must start with"):
+        Config(media_server="jellyfin", jellyfin_public_url="media.example.org")
+
+
 # --------------------------------------------------------------------------- sync
 
 def test_full_sync(jf, caplog):
@@ -474,9 +497,15 @@ def test_unknown_media_server(monkeypatch):
     with pytest.raises(ValueError, match="MOVIENIGHT_MEDIA_SERVER must be one of plex, jellyfin"):
         Config.from_env()
     monkeypatch.setenv("MOVIENIGHT_MEDIA_SERVER", "Jellyfin")
-    monkeypatch.delenv("MOVIENIGHT_LOGIN", raising=False)
+    for k in ("MOVIENIGHT_LOGIN", "MOVIENIGHT_JELLYFIN_URL", "MOVIENIGHT_OIDC_ISSUER"):
+        monkeypatch.delenv(k, raising=False)
     cfg = Config.from_env()
-    assert cfg.media_server == "jellyfin" and cfg.login == "" and cfg.login_required
+    assert cfg.media_server == "jellyfin" and cfg.login == "jellyfin" and cfg.login_required
+    assert cfg.login_methods == set()                           # no MOVIENIGHT_JELLYFIN_URL: 503, never open
+    monkeypatch.setenv("MOVIENIGHT_JELLYFIN_URL", "https://jf.example.test")
+    assert Config.from_env().login_methods == {"jellyfin"}      # Quick Connect sign-in by default
+    monkeypatch.setenv("MOVIENIGHT_LOGIN", "none")
+    assert not Config.from_env().login_required
 
 
 def test_password_not_in_config_repr():
