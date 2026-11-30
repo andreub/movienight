@@ -129,6 +129,10 @@ mkdir -p data letterboxd      # put your unpacked Letterboxd export in ./letterb
 docker compose up -d --build
 ```
 
+The container runs as uid/gid `10001`, which must be able to write `./data`: run
+`sudo chown 10001:10001 data`, or run it as another user (e.g. your own, `id -u`:`id -g`) by adding
+`user: "1000:1000"` to the service in `docker-compose.yml` (`docker run --user 1000:1000` without compose).
+
 Open http://localhost:8080 and connect Plex in Settings (with Jellyfin, set its variables instead).
 
 </details>

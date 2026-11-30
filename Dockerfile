@@ -22,12 +22,11 @@ COPY README.md LICENSE ./
 COPY src ./src
 RUN uv sync --frozen --no-dev
 
-RUN groupadd --system --gid 10001 movienight \
-    && useradd --system --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin movienight \
-    && mkdir -p /data /letterboxd \
+# Default user, numeric with no passwd entry; compose replaces it with PUID:PGID.
+RUN mkdir -p /data /letterboxd \
     && chown 10001:10001 /data
 
-USER movienight
+USER 10001:10001
 
 VOLUME /data
 EXPOSE 8080
