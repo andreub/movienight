@@ -511,7 +511,8 @@ main > .tonight { max-width: none; }
 .because__year { color: var(--muted); font-weight: 400; }
 .because__rating { display: flex; align-items: center; gap: 8px; }
 .because__why { color: var(--muted); font-size: .875rem; }
-.liked { color: var(--curtain); display: inline-flex; }
+.liked { display: inline-flex; }
+.liked svg { fill: currentColor; } /* the heart is an outline icon; a liked mark is a chosen state, so filled */
 .because__vote { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: .875rem; }
 
 .facts { display: grid; gap: 12px; padding: 16px; border-radius: var(--r-m); background: var(--ink); }
@@ -700,11 +701,8 @@ button.menu__item { width: 100%; background: none; border: 0; text-align: left; 
 .votes__btn--up[aria-pressed="true"] { background: var(--bulb); border-color: var(--bulb); }
 .votes__btn--down[aria-pressed="true"] { background: var(--curtain); border-color: var(--curtain); }
 .votes__btn[aria-pressed="true"] svg { fill: currentColor; }
-/* love (a favourite): the heart keeps the app's "liked" red; chosen, it gets the amber-to-curtain fill */
-.votes__btn--love[aria-pressed="false"] { color: var(--curtain); }
-.votes__btn--love[aria-pressed="true"], .rate__btn--love[aria-pressed="true"] {
-  background: linear-gradient(135deg, var(--bulb), var(--curtain)); border-color: transparent; color: var(--bulb-ink);
-}
+/* love (a favourite) shares the thumbs-up pressed style */
+.votes__btn--love[aria-pressed="true"] { background: var(--bulb); border-color: var(--bulb); }
 .pick__tail { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .pick__tail .btn--quiet { margin-right: auto; }
 @media (min-width: 600px) { .pick__tail .btn--quiet { margin-right: 0; } }
@@ -731,7 +729,7 @@ button.menu__item { width: 100%; background: none; border: 0; text-align: left; 
 .votes--compact .votes__btn .icon { width: 18px; height: 18px; }
 .votes--compact .votes__btn--up[aria-pressed="true"] { background: var(--bulb); }
 .votes--compact .votes__btn--down[aria-pressed="true"] { background: var(--curtain); }
-.votes--compact .votes__btn--love[aria-pressed="true"] { background: linear-gradient(135deg, var(--bulb), var(--curtain)); }
+.votes--compact .votes__btn--love[aria-pressed="true"] { background: var(--bulb); }
 
 .btn--sm { min-height: 44px; padding: 0 16px; font-size: .9375rem; }
 
@@ -1021,13 +1019,12 @@ html.kb-open .composer { bottom: var(--kb); padding-bottom: 8px; }
 .rate__btn:not([aria-pressed="true"]):hover { background: rgb(255 255 255 / .1); }
 .rate__btn:active .icon { transform: scale(.9); }
 .rate__btn:focus-visible { outline-offset: -3px; border-radius: var(--r-s); }
-.rate__btn--love { color: var(--curtain); }
 .rate__btn[aria-pressed="true"] { box-shadow: none; }
 .rate__btn[aria-pressed="true"] svg { fill: currentColor; }
 .rate__btn--down[aria-pressed="true"] { background: var(--curtain); color: var(--bulb-ink); }
 .rate__btn--seen[aria-pressed="true"] { background: var(--ok); color: var(--ink); }
 .rate__btn--seen[aria-pressed="true"] svg { fill: none; }
-.rate__btn--up[aria-pressed="true"] { background: var(--bulb); color: var(--bulb-ink); }
+.rate__btn--up[aria-pressed="true"], .rate__btn--love[aria-pressed="true"] { background: var(--bulb); color: var(--bulb-ink); }
 /* very narrow phones: two rows of two */
 @media (max-width: 359px) { .rate { grid-template-columns: repeat(2, minmax(0, 1fr)); } .rate__btn:nth-child(3) { box-shadow: inset 0 1px 0 var(--line); } .rate__btn:nth-child(4) { box-shadow: inset 1px 1px 0 var(--line); } }
 .triage__end { display: flex; justify-content: center; padding: 24px 0 8px; }
