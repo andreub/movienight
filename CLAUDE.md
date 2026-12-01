@@ -23,6 +23,8 @@ gh project item-edit --project-id PVT_kwHOAFwuvc4BtAFF --id <item-id> \
 
 The gh token needs the `project` scope (`gh auth refresh -h github.com -s project`).
 
+**Outside contributors** (any GitHub account other than `andreub`, e.g. working from a fork): the board belongs to the owner's account and is not visible to you, so `gh project` commands fail with "Could not resolve to a ProjectV2". Skip the board steps (adding items, setting Status, Priority) and do not report it as a failure. Setting the issue Type may also be refused without write access to the repo; skip it then too. Still look for an issue, create one if none exists, and reference it with `Closes #N` in the PR. New issues reach the board through the project's Auto-add workflow, and the maintainer moves them.
+
 ### Issue Type
 
 Every issue must have its Type set: Bug for defects, Task for consistency and polish, Feature for new behaviour. `gh issue create` can't set it, so after creating, run:
