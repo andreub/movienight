@@ -430,9 +430,16 @@ class JellyfinLogin:
             raise CodeExpired("This code expired. Get a new one.")
         if not nonce or not hmac.compare_digest(nonce, item["nonce"]):
             raise LoginError("This code belongs to another sign-in")
-        if now - item["checked"] < CODE_POLL_SECONDS:
+        if item.get("busy") or now - item["checked"] < CODE_POLL_SECONDS:
             return None
         item["checked"] = now
+        item["busy"] = True
+        try:
+            return await self._poll_checked(handle, item)
+        finally:
+            item["busy"] = False
+
+    async def _poll_checked(self, handle: str, item: dict) -> tuple[Session, str] | None:
         # A passing failure (Jellyfin restarting, a timeout, a 5xx) keeps the code pending: the user may
         # approve it meanwhile, and the code's own expiry still ends the wait.
         try:
@@ -469,14 +476,20 @@ class JellyfinLogin:
         self._codes.pop(handle, None)                        # single use
         name = user["name"][:NAME_MAX]                       # what the session keeps, and _session_ok checks
         let_in = self.allows(user["user_id"], name) or self._unclaimed()
-        kept = False
+        kept = adopt_failed = False
         try:
             if let_in:
-                kept = await self.adopt({**user, "name": name})
+                try:
+                    kept = await self.adopt({**user, "name": name})
+                except httpx.HTTPError as e:
+                    log.warning("could not set up the Jellyfin library at sign-in: %s", type(e).__name__)
+                    adopt_failed = True
         finally:
             if not kept:
                 await self._end(item["device"], user["token"])
         if not self.allows(user["user_id"], name):           # first sign-in: adopt has made it the owner
+            if adopt_failed:
+                raise LoginError("Jellyfin did not answer while signing you in. Try again with a new code.")
             raise LoginError("This Jellyfin user is not allowed to use MovieNight")
         return Session("jellyfin:" + user["user_id"], name), item["next"]
 
