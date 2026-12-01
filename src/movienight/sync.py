@@ -76,7 +76,7 @@ class SyncManager:
     def start_or_queue(self, what: str) -> None:
         """Start a sync, or run it right after the one in progress (which may have read what changed)."""
         if not self.start(what):
-            self._queued = what
+            self._queued = what if self._queued in (None, what) else "all"
 
     async def wait(self) -> None:
         while self._task is not None:
@@ -379,31 +379,44 @@ class SyncManager:
                 conn.close()
 
     async def refresh_jellyfin_server(self) -> None:
-        """Learn the key of the server at the configured URL (best effort), so an owner stored for the same server
-        under another URL string is recognised without waiting for a sync."""
+        """Learn the key of the server at the configured URL, so an owner stored for the same server under
+        another URL string is recognised without waiting for a sync. Retries (30 s, doubling up to 300 s) until
+        it answers, or until a sync or an adopt has learned the key meanwhile."""
         cfg = self.cfg
         if cfg.media_server != "jellyfin" or not cfg.jellyfin_configured:
             return
-        try:
-            info = await jellyfin.server_info(self.http, cfg.jellyfin_url.rstrip("/"))
-        except httpx.HTTPError as e:
-            log.warning("could not read the Jellyfin server id: %s", safe_error(e))
+        delay = 30.0
+        while not self.jellyfin_server_key:
+            try:
+                info = await jellyfin.server_info(self.http, cfg.jellyfin_url.rstrip("/"))
+            except httpx.HTTPError as e:
+                log.warning("could not read the Jellyfin server id: %s", safe_error(e))
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 300.0)
+                continue
+            if info["id"] and not self.jellyfin_server_key:
+                self.jellyfin_server_key = jellyfin.server_key(info["id"])
             return
-        if info["id"]:
-            self.jellyfin_server_key = jellyfin.server_key(info["id"])
 
     def library_account(self, conn) -> str:
         """The Jellyfin account (user id) the library belongs to, or "" before the first sign-in. It only counts
-        when it was stored for this login and this server (the same URL, or the same ServerId as learned in this
-        process): after a change of login or server the app is unclaimed again."""
+        when it was stored for this login. After a URL change with the server not yet identified the stored
+        owner stands (fail closed); only a server proven to be a different one, or a changed login, unclaims."""
         cfg = self.cfg
         if (get_meta(conn, "jellyfin_login") or "") != cfg.jellyfin_user.lower():
             return ""
-        same_url = get_meta(conn, "jellyfin_base") == cfg.jellyfin_url.rstrip("/")
-        same_server = bool(self.jellyfin_server_key) and get_meta(conn, "jellyfin_server") == self.jellyfin_server_key
-        if not (same_url or same_server):
+        uid = get_meta(conn, "jellyfin_user_id") or ""
+        if not uid:
             return ""
-        return get_meta(conn, "jellyfin_user_id") or ""
+        if get_meta(conn, "jellyfin_base") == cfg.jellyfin_url.rstrip("/"):
+            return uid
+        stored = get_meta(conn, "jellyfin_server")
+        if not stored:
+            row = conn.execute("SELECT id FROM media_servers WHERE id LIKE 'jf:%' ORDER BY id LIMIT 1").fetchone()
+            stored = row["id"] if row else ""
+        if self.jellyfin_server_key and stored and stored != self.jellyfin_server_key:
+            return ""                    # proven to be another server
+        return uid                       # same server, or not known yet: the stored owner stands
 
     async def adopt_jellyfin_token(self, user: dict, any_account: bool = False
                                    ) -> Literal["adopted", "connected", "other", "password"]:
