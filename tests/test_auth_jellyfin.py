@@ -875,3 +875,130 @@ def test_other_user_is_denied_after_a_url_change_even_before_a_refresh(tmp_path,
         r = sign_in(client, fake, (OTHER_ID, "Guest"))
         assert r.status_code == 403 and r.json()["status"] == "denied"
         assert stored(cfg)[1] == USER_ID
+
+
+# ---- review fixes: owner from persisted state, adopt failures, busy checks, queued syncs
+
+def test_owner_stands_after_a_url_change_while_the_server_is_unknown(tmp_path, monkeypatch):
+    fake = TwoHostJellyfin()
+    client, cfg = make_two_hosts(tmp_path, monkeypatch, fake, BASE)
+    with client:
+        sign_in(client, fake, (USER_ID, "Viewer"))
+        wait_sync(client)
+        cookies = dict(client.cookies)
+    client, cfg = make_two_hosts(tmp_path, monkeypatch, fake, "https://jf2.example.test")
+    with client:
+        client.cookies.update(cookies)
+        client.app.state.sync.jellyfin_server_key = ""      # not identified yet
+        fake.info_failures = [httpx.ConnectError] * 5
+        assert client.get("/api/me").status_code == 200
+        r = sign_in(other_client(client), fake, (OTHER_ID, "Guest"))
+        assert r.status_code == 403 and r.json()["status"] == "denied"
+        assert stored(cfg)[1] == USER_ID
+
+
+def test_a_proven_other_server_unclaims_the_library(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch)
+    with client:
+        sign_in(client, fake, (USER_ID, "Viewer"))
+        wait_sync(client)
+        sync = client.app.state.sync
+        with db.session(cfg.db_path) as c:
+            db.set_meta(c, "jellyfin_base", "https://old.example.test")
+            sync.jellyfin_server_key = ""
+            assert sync.library_account(c) == USER_ID           # unknown: the stored owner stands
+            sync.jellyfin_server_key = "jf:another-server"
+            assert sync.library_account(c) == ""                # proven to be another server
+            sync.jellyfin_server_key = "jf:" + SERVER_ID
+            assert sync.library_account(c) == USER_ID
+
+
+def test_allowed_owner_is_let_in_when_the_library_setup_gets_no_answer(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch)
+    with client:
+        sign_in(client, fake, (USER_ID, "Viewer"))
+        wait_sync(client)
+        fake.info_failures = [httpx.ConnectError]
+        r = sign_in(other_client(client), fake, (USER_ID, "Viewer"))
+        assert r.status_code == 200 and r.json()["status"] == "ok"
+        assert fake.logged_out == ["QC-2"] and stored(cfg) == ("QC-1", USER_ID)
+
+
+def test_unclaimed_first_sign_in_without_an_answer_says_to_try_again(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch)
+    with client:
+        fake.info_failures = [httpx.ConnectError]
+        r = sign_in(client, fake, (USER_ID, "Viewer"))
+        assert r.status_code != 200
+        assert "did not answer while signing you in" in r.text
+        assert fake.logged_out == ["QC-1"] and stored(cfg)[0] is None
+
+
+def test_status_has_token_while_the_server_is_unreachable(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch, login="none")
+    with client:
+        connect_from_settings(client, fake)
+        wait_sync(client)
+        with db.session(cfg.db_path) as c:
+            c.execute("UPDATE media_servers SET reachable=0")
+        jf = client.get("/api/status").json()["jellyfin"]
+        assert jf["has_token"] is True and jf["connected"] is False
+
+
+def test_non_owner_cannot_disconnect_while_the_server_is_unknown(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch, jellyfin_allowed_users=f"{USER_ID}, {OTHER_ID}")
+    with client:
+        sign_in(client, fake, (USER_ID, "Viewer"))
+        wait_sync(client)
+        guest = other_client(client)
+        assert sign_in(guest, fake, (OTHER_ID, "Guest")).json()["status"] == "ok"
+        with db.session(cfg.db_path) as c:
+            db.set_meta(c, "jellyfin_base", "https://old.example.test")
+        client.app.state.sync.jellyfin_server_key = "jf:another-server"   # the owner reads as ""
+        r = guest.post("/api/jellyfin/logout")
+        assert r.status_code == 403 and r.json()["code"] == "jellyfin.notOwner"
+        assert stored(cfg)[0] == "QC-1"
+
+
+def test_two_overlapping_checks_of_one_settings_code_sign_in_once(tmp_path, monkeypatch):
+    from movienight import jellyfin as jf_mod
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch, login="none")
+    calls = []
+    real = jf_mod.quick_connect_sign_in
+
+    async def slow(*a, **kw):
+        calls.append(1)
+        await asyncio.sleep(0.2)
+        return await real(*a, **kw)
+
+    monkeypatch.setattr(jf_mod, "quick_connect_sign_in", slow)
+    with client:
+        d = client.post("/api/jellyfin/code").json()
+        fake.approve()
+
+        async def both():
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=client.app),
+                                         base_url=APP) as ac:
+                return await asyncio.gather(*[ac.get(f"/api/jellyfin/code/{d['id']}") for _ in range(2)])
+
+        rs = client.portal.call(both)
+        assert sorted(r.json().get("authorized") for r in rs if r.status_code == 200) == [False, True]
+        assert len(calls) == 1
+
+
+def test_queued_syncs_merge_to_all(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch, login="none")
+    with client:
+        sync = client.app.state.sync
+        sync.state["running"] = True
+        try:
+            sync.start_or_queue("all")
+            sync.start_or_queue("jellyfin")
+            assert sync._queued == "all"
+            sync._queued = None
+            sync.start_or_queue("jellyfin")
+            sync.start_or_queue("jellyfin")
+            assert sync._queued == "jellyfin"
+        finally:
+            sync._queued = None
+            sync.state["running"] = False
