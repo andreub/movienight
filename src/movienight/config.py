@@ -57,7 +57,8 @@ class Config:
     jellyfin_user: str = ""
     jellyfin_password: str = field(default="", repr=False)
     jellyfin_watched: bool = True    # films played in Jellyfin count as watched
-    jellyfin_allowed_users: str = "" # Jellyfin login: user names or ids allowed in (empty = MOVIENIGHT_JELLYFIN_USER)
+    jellyfin_allowed_users: str = "" # Jellyfin login: user names or ids allowed in (empty = MOVIENIGHT_JELLYFIN_USER,
+                                     # else the library's account: the first Quick Connect sign-in)
     cast_hosts: str = ""             # comma-separated IPs/hostnames of Cast devices (TVs) to look for
     completionist: bool = True       # the Complete tab: sagas/franchises/series discovered from TMDB (extra lookups)
     seerr_url: str = ""              # Overseerr / Jellyseerr API base (…/api/v1): each user connects their account
@@ -71,6 +72,10 @@ class Config:
                              " MOVIENIGHT_LOGIN=jellyfin, OIDC (MOVIENIGHT_OIDC_ISSUER/CLIENT_ID) or MOVIENIGHT_LOGIN=none")
         if self.media_server != "jellyfin" and "jellyfin" in self._asked:
             raise ValueError("MOVIENIGHT_LOGIN=jellyfin needs MOVIENIGHT_MEDIA_SERVER=jellyfin")
+        if self.media_server == "jellyfin" and bool(self.jellyfin_user) != bool(self.jellyfin_password):
+            # either both (MovieNight signs in to the library by itself) or neither (Quick Connect brings the token)
+            raise ValueError("Set both MOVIENIGHT_JELLYFIN_USER and MOVIENIGHT_JELLYFIN_PASSWORD, or neither"
+                             " (the library then connects through the Jellyfin Quick Connect login)")
         if self.jellyfin_public_url and not self.jellyfin_public_url.startswith(("http://", "https://")):
             raise ValueError("MOVIENIGHT_JELLYFIN_PUBLIC_URL must start with http:// or https://"
                              f" (got {self.jellyfin_public_url[:60]!r})")
@@ -99,12 +104,20 @@ class Config:
         return self.media_server != "plex" and "none" not in self._asked
 
     @property
+    def jellyfin_has_password(self) -> bool:
+        """MovieNight signs in to the library by itself (user name and password)."""
+        return bool(self.jellyfin_user and self.jellyfin_password)
+
+    @property
     def jellyfin_configured(self) -> bool:
-        return bool(self.jellyfin_url and self.jellyfin_user and self.jellyfin_password)
+        """The library can be reached: with the user name and password, or, without them, with the token of
+        a Quick Connect sign-in (the Jellyfin login, or "Connect Jellyfin" in Settings, hands it over)."""
+        return bool(self.jellyfin_url)
 
     @property
     def jellyfin_login_users(self) -> set[str]:
-        """Who the Jellyfin login lets in: user names or ids, lower-cased."""
+        """Who the Jellyfin login lets in: user names or ids, lower-cased. Empty: the library's account only
+        (whoever signs in first when there is none yet)."""
         names = self.jellyfin_allowed_users or self.jellyfin_user
         return {login_key(n) for n in names.split(",") if n.strip()}
 

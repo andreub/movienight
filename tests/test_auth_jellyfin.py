@@ -1,10 +1,11 @@
 """Sign in with Jellyfin Quick Connect: a fake Jellyfin server behind httpx.MockTransport (no network)."""
+import asyncio
 import json
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from test_jellyfin import BASE, SERVER_ID, USER_ID, FakeJellyfin, jf_cfg
+from test_jellyfin import BASE, PASSWORD, SERVER_ID, USER_ID, FakeJellyfin, jf_cfg
 
 from movienight import auth, db
 from movienight.app import create_app
@@ -32,6 +33,8 @@ class QuickConnectJellyfin(FakeJellyfin):
         self.qc_devices: list[str] = []
         self.connect_failures: list = []     # served (an int = HTTP status, else raised) before the real answer
         self.sign_in_failures: list = []     # the same, for AuthenticateWithQuickConnect
+        self.info_failures: list = []        # the same, for /System/Info/Public
+        self.on_items = None                 # called before each /Items answer (a change mid-sync)
 
     @staticmethod
     def _failure(queue, request):
@@ -46,6 +49,11 @@ class QuickConnectJellyfin(FakeJellyfin):
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path, method = request.url.path, request.method
+        if path == "/System/Info/Public" and self.info_failures:
+            self.calls.append(request)
+            return self._failure(self.info_failures, request)
+        if path == "/Items" and self.on_items:
+            self.on_items()
         if path == "/QuickConnect/Initiate":
             self.calls.append(request)
             if self.legacy_initiate and method == "POST":
@@ -163,7 +171,7 @@ def test_allowed_users_by_name_or_id(tmp_path, monkeypatch):
         # taken off the list (a restart with another MOVIENIGHT_JELLYFIN_ALLOWED_USERS): the session stops working
         client.app.state.jellyfin_login.allowed = {"viewer"}
         assert other.get("/api/status").status_code == 200   # the last one signed in as VIEWER
-        client.app.state.jellyfin_login.allowed = set()
+        client.app.state.jellyfin_login.allowed = {"someone-else"}
         assert other.get("/api/status").status_code == 401
 
 
@@ -228,8 +236,13 @@ def test_server_unreachable(tmp_path, monkeypatch):
 def test_config():
     with pytest.raises(ValueError, match="MOVIENIGHT_LOGIN=jellyfin needs"):
         Config(login="jellyfin")
-    cfg = Config(media_server="jellyfin", login="jellyfin", jellyfin_url=BASE, jellyfin_user="Viewer")
+    cfg = Config(media_server="jellyfin", login="jellyfin", jellyfin_url=BASE, jellyfin_user="Viewer",
+                 jellyfin_password=PASSWORD)
     assert cfg.login_methods == {"jellyfin"} and cfg.login_required and cfg.jellyfin_login_users == {"viewer"}
+    for half in ({"jellyfin_user": "Viewer"}, {"jellyfin_password": PASSWORD}):     # both or neither, as with Plex
+        with pytest.raises(ValueError, match="both MOVIENIGHT_JELLYFIN_USER and MOVIENIGHT_JELLYFIN_PASSWORD"):
+            Config(media_server="jellyfin", login="jellyfin", jellyfin_url=BASE, **half)
+    assert Config(login="plex", jellyfin_user="Viewer").media_server == "plex"         # ignored with Plex
     assert Config(media_server="jellyfin", login="jellyfin").login_methods == set()     # no URL: fails closed (503)
     assert Config(media_server="jellyfin", login="jellyfin").login_required
 
@@ -304,7 +317,7 @@ def test_quick_connect_turned_off_while_waiting(tmp_path, monkeypatch):
     ("http://jellyfin:8096", False), ("http://localhost:8096", False), ("http://127.0.0.1:8096", False),
 ])
 def test_approve_link_only_for_reachable_hosts(base, link):
-    login = auth.JellyfinLogin(base, None, set(), None)
+    login = auth.JellyfinLogin(base, None, set(), None, owner=str, adopt=None)
     assert (login.approve_url == base + "/web/#/quickconnect") is link
 
 
@@ -318,7 +331,7 @@ def test_code_page_without_link_for_an_internal_url(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("base", ["http://jellyfin:8096", BASE])
 def test_public_url_is_the_approve_link(base):
-    login = auth.JellyfinLogin(base, None, set(), None, public_url="https://media.example.org/")
+    login = auth.JellyfinLogin(base, None, set(), None, owner=str, adopt=None, public_url="https://media.example.org/")
     assert login.approve_url == "https://media.example.org/web/#/quickconnect"
     assert login.base == base                                  # the API calls still go here
 
@@ -353,7 +366,7 @@ def test_no_answer_during_the_exchange_ends_the_code_with_a_clear_error(tmp_path
     "http://nas.local:8096", "http://jellyfin.media.svc.cluster.local:8096", "http://jellyfin.media.svc:8096",
 ])
 def test_more_internal_hosts_have_no_approve_link(base):
-    assert auth.JellyfinLogin(base, None, set(), None).approve_url is None
+    assert auth.JellyfinLogin(base, None, set(), None, owner=str, adopt=None).approve_url is None
 
 
 def test_allowed_ids_match_with_or_without_dashes():
@@ -363,7 +376,7 @@ def test_allowed_ids_match_with_or_without_dashes():
     assert login_key(dashed) == plain and login_key("Some-Name") == "some-name"
     cfg = Config(jellyfin_allowed_users=f"{dashed}, Viewer")
     assert cfg.jellyfin_login_users == {plain, "viewer"}
-    login = auth.JellyfinLogin(BASE, None, cfg.jellyfin_login_users, None)
+    login = auth.JellyfinLogin(BASE, None, cfg.jellyfin_login_users, None, owner=str, adopt=None)
     assert login.allows(plain, "x") and login.allows(dashed, "x") and login.allows("zz", "viewer")
     assert not login.allows("3f2504e04f8911d39a0c0305e82c3302", "other")
 
@@ -372,3 +385,620 @@ def test_code_page_placeholder_has_six_digits_for_jellyfin(tmp_path, monkeypatch
     client, _, _ = make(tmp_path, monkeypatch)
     with client:
         assert 'BLANK="······"' in client.get("/login/jellyfin").text
+
+
+# --------------------------------------------------------------------------- without user and password: Quick Connect connects the library
+
+
+def make_nocreds(tmp_path, monkeypatch, **over):
+    return make(tmp_path, monkeypatch, jellyfin_user="", jellyfin_password="", **over)
+
+
+def sign_in(client, fake, user):
+    d = start_code(client)
+    fake.approve(user)
+    return client.get(f"/login/jellyfin/code/{d['id']}")
+
+
+def stored(cfg):
+    with db.session(cfg.db_path) as c:
+        row = c.execute("SELECT access_token FROM media_servers WHERE id LIKE 'jf:%'").fetchone()
+        return row[0] if row else None, db.get_meta(c, "jellyfin_user_id")
+
+
+def wait_sync(client):
+    if client.app.state.sync._task:
+        client.portal.call(client.app.state.sync.wait)
+
+
+def other_client(client):
+    return TestClient(client.app, base_url=client.base_url, follow_redirects=False)
+
+
+def test_first_sign_in_becomes_the_library_account(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch)
+    with client:
+        r = sign_in(client, fake, (USER_ID, "Viewer"))
+        assert r.status_code == 200 and r.json()["status"] == "ok"
+        assert client.get("/api/me").json() == {"auth": True, "name": "Viewer"}
+        assert fake.logged_out == [] and "QC-1" in fake.tokens
+        assert stored(cfg) == ("QC-1", USER_ID)
+        wait_sync(client)
+        jf = client.get("/api/status").json()["jellyfin"]
+        assert jf["connected"] is True and jf["movies"] == 5 and jf["problem_code"] is None
+
+
+def test_other_user_denied_and_owner_again_is_logged_out(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch)
+    with client:
+        sign_in(client, fake, (USER_ID, "Viewer"))
+        wait_sync(client)
+        r = sign_in(other_client(client), fake, (OTHER_ID, "Guest"))
+        assert r.status_code == 403 and r.json()["status"] == "denied"
+        assert fake.logged_out == ["QC-2"]
+        r = sign_in(other_client(client), fake, (USER_ID, "Viewer"))
+        assert r.status_code == 200 and r.json()["status"] == "ok"
+        assert fake.logged_out == ["QC-2", "QC-3"]
+        assert stored(cfg) == ("QC-1", USER_ID) and "QC-1" in fake.tokens
+
+
+def test_stage_without_any_token_asks_to_sign_in(tmp_path, monkeypatch):
+    client, _, _ = make_nocreds(tmp_path, monkeypatch)
+    with client:
+        sync = client.app.state.sync
+        with pytest.raises(RuntimeError):
+            client.portal.call(sync.stage_jellyfin)
+        assert sync.jellyfin_problem_code[0] == "jellyfin.signIn"
+
+
+def test_rejected_token_is_cleared_until_the_owner_signs_in_again(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch)
+    with client:
+        sign_in(client, fake, (USER_ID, "Viewer"))
+        wait_sync(client)
+        fake.tokens.discard("QC-1")
+        sync = client.app.state.sync
+        with pytest.raises(RuntimeError):
+            client.portal.call(sync.stage_jellyfin)
+        assert sync.jellyfin_problem_code[0] == "jellyfin.signIn"
+        assert stored(cfg)[0] == ""
+        r = sign_in(other_client(client), fake, (USER_ID, "Viewer"))
+        assert r.status_code == 200 and r.json()["status"] == "ok"
+        assert stored(cfg) == ("QC-2", USER_ID)
+        assert "QC-2" in fake.tokens and "QC-2" not in fake.logged_out
+
+
+def test_allowed_users_pick_the_library_account(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch, jellyfin_allowed_users=OTHER_ID)
+    with client:
+        r = sign_in(client, fake, (USER_ID, "Viewer"))
+        assert r.status_code == 403 and r.json()["status"] == "denied"
+        assert stored(cfg)[0] in (None, "")
+        r = sign_in(other_client(client), fake, (OTHER_ID, "Guest"))
+        assert r.status_code == 200 and r.json()["status"] == "ok"
+        token, owner = stored(cfg)
+        assert token == "QC-2" and owner == OTHER_ID and "QC-2" not in fake.logged_out
+
+
+def test_config_configured_without_password():
+    cfg = Config(media_server="jellyfin", login="jellyfin", jellyfin_url=BASE)
+    assert cfg.jellyfin_configured is True and cfg.jellyfin_has_password is False
+    assert Config(media_server="jellyfin", login="none", jellyfin_url=BASE).jellyfin_configured is True
+    assert Config(media_server="jellyfin").jellyfin_configured is False
+
+
+def test_renew_token_needs_a_password(tmp_path, monkeypatch):
+    client, _, _ = make_nocreds(tmp_path, monkeypatch)
+    with client:
+        assert client.portal.call(client.app.state.sync.renew_jellyfin_token, "srv") is None
+
+
+def connect_from_settings(client, fake, user=(USER_ID, "Viewer")):
+    r = client.post("/api/jellyfin/code")
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert client.get(f"/api/jellyfin/code/{d['id']}").json() == {"authorized": False}
+    fake.approve(user)
+    return d, client.get(f"/api/jellyfin/code/{d['id']}")
+
+
+def test_quick_connect_flag_only_without_credentials(tmp_path, monkeypatch):
+    client, fake, _ = make_nocreds(tmp_path, monkeypatch)
+    with client:
+        sign_in(client, fake, (USER_ID, "Viewer"))
+        wait_sync(client)
+        assert client.get("/api/status").json()["jellyfin"]["quick_connect"] is True
+    (tmp_path / "creds").mkdir()
+    client, fake, _ = make(tmp_path / "creds", monkeypatch)
+    with client:
+        sign_in(client, fake, (USER_ID, "Viewer"))
+        assert client.get("/api/status").json()["jellyfin"]["quick_connect"] is False
+        assert client.post("/api/jellyfin/code").status_code == 404
+
+
+def test_disconnect_then_reconnect_from_settings(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch)
+    with client:
+        sign_in(client, fake, (USER_ID, "Viewer"))
+        wait_sync(client)
+        assert client.post("/api/jellyfin/logout").json() == {"ok": True}
+        assert fake.logged_out == ["QC-1"]
+        assert stored(cfg) == (None, USER_ID)
+        jf = client.get("/api/status").json()["jellyfin"]
+        assert jf["connected"] is False and jf["problem_code"] == "jellyfin.signIn"
+        assert client.get("/api/me").json()["auth"] is True
+        _, r = connect_from_settings(client, fake)
+        assert r.json() == {"authorized": True}
+        assert fake.qc_devices[-1].startswith("movienight-library-")
+        token = stored(cfg)[0]
+        assert token and token not in fake.logged_out
+        wait_sync(client)
+        assert client.get("/api/status").json()["jellyfin"]["movies"] == 5
+
+
+def test_settings_code_refused_while_connected(tmp_path, monkeypatch):
+    client, fake, _ = make_nocreds(tmp_path, monkeypatch)
+    with client:
+        sign_in(client, fake, (USER_ID, "Viewer"))
+        wait_sync(client)
+        r = client.post("/api/jellyfin/code")
+        assert r.status_code == 409 and r.json()["code"] == "jellyfin.connected"
+
+
+def test_settings_code_approved_by_another_account_is_refused(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch)
+    with client:
+        sign_in(client, fake, (USER_ID, "Viewer"))
+        wait_sync(client)
+        client.post("/api/jellyfin/logout")
+        _, r = connect_from_settings(client, fake, (OTHER_ID, "Guest"))
+        assert r.status_code == 403 and r.json()["code"] == "jellyfin.otherAccount"
+        assert r.json()["params"]["account"] == "Viewer"
+        assert fake.logged_out[-1] == "QC-2" and stored(cfg)[0] is None
+        assert client.get("/api/status").json()["jellyfin"]["connected"] is False
+
+
+def test_settings_unknown_code_is_expired(tmp_path, monkeypatch):
+    client, fake, _ = make_nocreds(tmp_path, monkeypatch)
+    with client:
+        sign_in(client, fake, (USER_ID, "Viewer"))
+        r = client.get("/api/jellyfin/code/nope")
+        assert r.status_code == 404 and r.json()["code"] == "jellyfin.codeExpired"
+
+
+def test_settings_connect_with_login_none_and_no_credentials(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch, login="none")
+    with client:
+        r = client.get("/api/status")
+        assert r.status_code == 200 and r.json()["jellyfin"]["quick_connect"] is True
+        _, r = connect_from_settings(client, fake)
+        assert r.json() == {"authorized": True}
+        token = stored(cfg)[0]
+        assert token and token not in fake.logged_out
+        wait_sync(client)
+        assert client.get("/api/status").json()["jellyfin"]["movies"] == 5
+
+
+def test_settings_connect_with_login_none_accepts_any_account_after_disconnect(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch, login="none")
+    with client:
+        _, r = connect_from_settings(client, fake)
+        assert r.json() == {"authorized": True}
+        wait_sync(client)
+        assert client.post("/api/jellyfin/logout").json() == {"ok": True}
+        _, r = connect_from_settings(client, fake, (OTHER_ID, "Guest"))
+        assert r.json() == {"authorized": True}
+        token, user_id = stored(cfg)
+        assert token and user_id == OTHER_ID
+
+
+# --------------------------------------------------------------------------- review fixes: adopt results, races, owner
+
+
+def library_token(cfg, token):
+    with db.session(cfg.db_path) as c:
+        c.execute("UPDATE media_servers SET access_token=? WHERE id LIKE 'jf:%'", (token,))
+
+
+def library_rows(cfg):
+    with db.session(cfg.db_path) as c:
+        return (c.execute("SELECT COUNT(*) FROM media_servers").fetchone()[0],
+                c.execute("SELECT COUNT(*) FROM media_items").fetchone()[0])
+
+
+def test_settings_connect_with_the_server_down_signs_the_token_out(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch, login="none")
+    with client:
+        d = client.post("/api/jellyfin/code").json()
+        fake.approve()
+        fake.info_failures = [httpx.ConnectError]
+        r = client.get(f"/api/jellyfin/code/{d['id']}")
+        assert r.status_code == 502 and r.json()["code"] == "jellyfin.unreachable"
+        assert fake.logged_out == ["QC-1"] and stored(cfg)[0] is None
+
+
+def test_password_library_does_not_own_the_app_without_credentials(tmp_path, monkeypatch):
+    client, fake, cfg = make(tmp_path, monkeypatch, login="none")
+    with client:
+        client.portal.call(client.app.state.sync.stage_jellyfin)
+        with db.session(cfg.db_path) as c:
+            assert db.get_meta(c, "jellyfin_user_id") == USER_ID and db.get_meta(c, "jellyfin_base") == BASE
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch)
+    with client:
+        r = sign_in(client, fake, (OTHER_ID, "Guest"))
+        assert r.status_code == 200 and r.json()["status"] == "ok"
+        assert stored(cfg)[1] == OTHER_ID
+
+
+def test_library_of_another_url_does_not_own_the_app(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch)
+    with client:
+        sign_in(client, fake, (USER_ID, "Viewer"))
+        wait_sync(client)
+    with db.session(cfg.db_path) as c:
+        db.set_meta(c, "jellyfin_base", "https://old.example.test")
+        db.set_meta(c, "jellyfin_server", "jf:another-server")
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch)
+    with client:
+        r = sign_in(client, fake, (OTHER_ID, "Guest"))
+        assert r.status_code == 200 and r.json()["status"] == "ok"
+        assert stored(cfg)[1] == OTHER_ID
+
+
+def test_stage_drops_results_when_the_token_changed_meanwhile(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch)
+    with client:
+        sign_in(client, fake, (USER_ID, "Viewer"))
+        wait_sync(client)
+        assert library_rows(cfg)[1] == 5
+        fake.items = fake.items[:2]
+        fake.on_items = lambda: (library_token(cfg, "QC-NEW"), setattr(fake, "on_items", None))
+        client.portal.call(client.app.state.sync.stage_jellyfin)
+        assert stored(cfg)[0] == "QC-NEW" and library_rows(cfg)[1] == 5       # nothing of the old fetch landed
+        assert client.app.state.sync.jellyfin_problem is None
+
+
+def test_stage_does_not_bring_the_library_back_after_a_disconnect(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch)
+    with client:
+        sign_in(client, fake, (USER_ID, "Viewer"))
+        wait_sync(client)
+
+        def disconnect():
+            fake.on_items = None
+            with db.session(cfg.db_path) as c:
+                c.execute("DELETE FROM media_items")
+                c.execute("DELETE FROM media_servers")
+
+        fake.on_items = disconnect
+        client.portal.call(client.app.state.sync.stage_jellyfin)
+        assert library_rows(cfg) == (0, 0)
+
+
+def test_adopt_while_a_sync_runs_is_queued(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch, login="none")
+    with client:
+        sync = client.app.state.sync
+        fake.tokens.add("QC-X")
+        user = {"token": "QC-X", "user_id": USER_ID, "name": "Viewer", "server_id": SERVER_ID}
+
+        async def go():
+            gate = asyncio.Event()
+
+            async def slow():
+                await gate.wait()
+
+            sync.stage_letterboxd = slow
+            assert sync.start("letterboxd")
+            await asyncio.sleep(0)
+            assert await sync.adopt_jellyfin_token(user) == "adopted"
+            assert sync._queued == "jellyfin"
+            gate.set()
+            await sync.wait()
+
+        client.portal.call(go)
+        assert sync._queued is None and library_rows(cfg)[1] == 5
+
+
+def test_rejected_token_outside_a_sync_is_forgotten(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch)
+    with client:
+        sign_in(client, fake, (USER_ID, "Viewer"))
+        wait_sync(client)
+        sync = client.app.state.sync
+        with db.session(cfg.db_path) as c:
+            server_id = c.execute("SELECT id FROM media_servers WHERE id LIKE 'jf:%'").fetchone()[0]
+        assert client.portal.call(sync.renew_jellyfin_token, server_id, "some-other-token") is None
+        assert stored(cfg)[0] == "QC-1"                       # only the rejected token goes
+        assert client.portal.call(sync.renew_jellyfin_token, server_id, "QC-1") is None
+        assert stored(cfg)[0] == ""
+        assert client.get("/api/status").json()["jellyfin"]["connected"] is False
+        assert client.post("/api/jellyfin/code").status_code == 200
+
+
+def test_only_the_library_account_disconnects_with_the_jellyfin_login(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch, jellyfin_allowed_users=f"{USER_ID}, {OTHER_ID}")
+    with client:
+        sign_in(client, fake, (USER_ID, "Viewer"))
+        wait_sync(client)
+        guest = other_client(client)
+        assert sign_in(guest, fake, (OTHER_ID, "Guest")).json()["status"] == "ok"
+        r = guest.post("/api/jellyfin/logout")
+        assert r.status_code == 403 and r.json()["code"] == "jellyfin.notOwner"
+        assert stored(cfg)[0] == "QC-1"
+        assert client.post("/api/jellyfin/logout").json() == {"ok": True}
+        assert stored(cfg)[0] is None
+
+
+def test_anyone_disconnects_without_the_jellyfin_login(tmp_path, monkeypatch):
+    client, fake, _ = make_nocreds(tmp_path, monkeypatch, login="none")
+    with client:
+        _, r = connect_from_settings(client, fake)
+        assert r.json() == {"authorized": True}
+        wait_sync(client)
+        assert client.post("/api/jellyfin/logout").json() == {"ok": True}
+
+
+def test_second_code_approved_while_connected_is_signed_out(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch, login="none")
+    with client:
+        first, second = client.post("/api/jellyfin/code").json(), client.post("/api/jellyfin/code").json()
+        fake.approve()
+        assert client.get(f"/api/jellyfin/code/{first['id']}").json() == {"authorized": True}
+        wait_sync(client)
+        assert client.get(f"/api/jellyfin/code/{second['id']}").json() == {"authorized": True}
+        assert fake.logged_out == ["QC-2"] and stored(cfg)[0] == "QC-1" and "QC-1" in fake.tokens
+
+
+def test_settings_code_check_survives_passing_failures(tmp_path, monkeypatch):
+    client, fake, _ = make_nocreds(tmp_path, monkeypatch, login="none")
+    with client:
+        d = client.post("/api/jellyfin/code").json()
+        for failure in ([500], [httpx.ConnectError]):
+            fake.connect_failures = failure
+            assert client.get(f"/api/jellyfin/code/{d['id']}").json() == {"authorized": False}
+        fake.approve()
+        fake.sign_in_failures = [500]
+        assert client.get(f"/api/jellyfin/code/{d['id']}").json() == {"authorized": False}   # code kept
+        assert client.get(f"/api/jellyfin/code/{d['id']}").json() == {"authorized": True}
+
+
+def test_settings_code_check_quick_connect_turned_off_midway(tmp_path, monkeypatch):
+    client, fake, _ = make_nocreds(tmp_path, monkeypatch, login="none")
+    with client:
+        d = client.post("/api/jellyfin/code").json()
+        fake.connect_failures = [401]
+        r = client.get(f"/api/jellyfin/code/{d['id']}")
+        assert r.status_code == 403 and r.json()["code"] == "jellyfin.quickConnectOff"
+        assert client.get(f"/api/jellyfin/code/{d['id']}").status_code == 404
+
+
+def test_settings_code_check_no_answer_while_signing_in(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch, login="none")
+    with client:
+        d = client.post("/api/jellyfin/code").json()
+        fake.approve()
+        fake.sign_in_failures = [httpx.ConnectError]
+        r = client.get(f"/api/jellyfin/code/{d['id']}")
+        assert r.status_code == 502 and r.json()["code"] == "jellyfin.noAnswer"
+        assert client.get(f"/api/jellyfin/code/{d['id']}").status_code == 404
+        assert stored(cfg)[0] is None
+
+
+def test_settings_code_has_the_approve_link_without_the_jellyfin_login(tmp_path, monkeypatch):
+    client, _, _ = make_nocreds(tmp_path, monkeypatch, login="none")
+    with client:
+        assert client.post("/api/jellyfin/code").json()["approve_url"] == f"{BASE}/web/#/quickconnect"
+
+
+# --------------------------------------------------------------------------- the owner belongs to the server, not the URL string
+
+
+class TwoHostJellyfin(QuickConnectJellyfin):
+    """The same server under a second host name."""
+
+    def __call__(self, request):
+        if request.url.host == "jf2.example.test":
+            request.url = request.url.copy_with(host="jf.example.test")
+        return super().__call__(request)
+
+
+def make_two_hosts(tmp_path, monkeypatch, fake, url):
+    monkeypatch.setattr(auth, "CODE_POLL_SECONDS", 0)
+    cfg = jf_cfg(tmp_path, login="jellyfin", public_url=APP, jellyfin_user="", jellyfin_password="",
+                 jellyfin_url=url)
+    return TestClient(create_app(cfg, transport=httpx.MockTransport(fake)), base_url=APP,
+                      follow_redirects=False), cfg
+
+
+def test_upgrade_from_password_mode_logs_the_old_token_out(tmp_path, monkeypatch):
+    client, fake, cfg = make(tmp_path, monkeypatch)
+    with client:
+        client.portal.call(client.app.state.sync.stage_jellyfin)
+        token1 = stored(cfg)[0]
+        assert token1 and token1 in fake.tokens
+    with db.session(cfg.db_path) as c:     # what the code before the owner meta left behind
+        db.set_meta(c, "jellyfin_base", None)
+        db.set_meta(c, "jellyfin_server", None)
+    client, cfg = make_two_hosts(tmp_path, monkeypatch, fake, BASE)
+    with client:
+        r = sign_in(client, fake, (OTHER_ID, "Guest"))
+        assert r.status_code == 200 and r.json()["status"] == "ok"
+        assert token1 in fake.logged_out and token1 not in fake.tokens
+        assert stored(cfg) == ("QC-1", OTHER_ID) and "QC-1" in fake.tokens
+
+
+def test_owner_survives_a_url_change_to_the_same_server(tmp_path, monkeypatch):
+    fake = TwoHostJellyfin()
+    client, cfg = make_two_hosts(tmp_path, monkeypatch, fake, BASE)
+    with client:
+        r = sign_in(client, fake, (USER_ID, "Viewer"))
+        assert r.status_code == 200
+        wait_sync(client)
+        cookies = dict(client.cookies)
+    with db.session(cfg.db_path) as c:
+        assert db.get_meta(c, "jellyfin_server") == "jf:" + SERVER_ID
+    client, cfg = make_two_hosts(tmp_path, monkeypatch, fake, "https://jf2.example.test")
+    with client:
+        client.cookies.update(cookies)
+        sync = client.app.state.sync
+        client.portal.call(sync.refresh_jellyfin_server)
+        assert client.app.state.jellyfin_login.allows(USER_ID, "Viewer")
+        assert client.get("/api/status").status_code == 200
+        assert not client.app.state.jellyfin_login.allows(OTHER_ID, "Guest")
+
+
+def test_library_token_survives_a_url_change_to_the_same_server(tmp_path, monkeypatch):
+    fake = TwoHostJellyfin()
+    client, cfg = make_two_hosts(tmp_path, monkeypatch, fake, BASE)
+    with client:
+        sign_in(client, fake, (USER_ID, "Viewer"))
+        wait_sync(client)
+    client, cfg = make_two_hosts(tmp_path, monkeypatch, fake, "https://jf2.example.test")
+    with client:
+        client.portal.call(client.app.state.sync.stage_jellyfin)
+        assert fake.logged_out == [] and stored(cfg)[0] == "QC-1"          # still the library token
+        assert library_rows(cfg)[1] == 5
+        with db.session(cfg.db_path) as c:
+            assert db.get_meta(c, "jellyfin_base") == "https://jf2.example.test"
+
+
+def test_other_user_is_denied_after_a_url_change_even_before_a_refresh(tmp_path, monkeypatch):
+    fake = TwoHostJellyfin()
+    client, cfg = make_two_hosts(tmp_path, monkeypatch, fake, BASE)
+    with client:
+        sign_in(client, fake, (USER_ID, "Viewer"))
+        wait_sync(client)
+    client, cfg = make_two_hosts(tmp_path, monkeypatch, fake, "https://jf2.example.test")
+    with client:
+        client.app.state.sync.jellyfin_server_key = ""      # the startup refresh has not answered yet
+        r = sign_in(client, fake, (OTHER_ID, "Guest"))
+        assert r.status_code == 403 and r.json()["status"] == "denied"
+        assert stored(cfg)[1] == USER_ID
+
+
+# ---- review fixes: owner from persisted state, adopt failures, busy checks, queued syncs
+
+def test_owner_stands_after_a_url_change_while_the_server_is_unknown(tmp_path, monkeypatch):
+    fake = TwoHostJellyfin()
+    client, cfg = make_two_hosts(tmp_path, monkeypatch, fake, BASE)
+    with client:
+        sign_in(client, fake, (USER_ID, "Viewer"))
+        wait_sync(client)
+        cookies = dict(client.cookies)
+    client, cfg = make_two_hosts(tmp_path, monkeypatch, fake, "https://jf2.example.test")
+    with client:
+        client.cookies.update(cookies)
+        client.app.state.sync.jellyfin_server_key = ""      # not identified yet
+        fake.info_failures = [httpx.ConnectError] * 5
+        assert client.get("/api/me").status_code == 200
+        r = sign_in(other_client(client), fake, (OTHER_ID, "Guest"))
+        assert r.status_code == 403 and r.json()["status"] == "denied"
+        assert stored(cfg)[1] == USER_ID
+
+
+def test_a_proven_other_server_unclaims_the_library(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch)
+    with client:
+        sign_in(client, fake, (USER_ID, "Viewer"))
+        wait_sync(client)
+        sync = client.app.state.sync
+        with db.session(cfg.db_path) as c:
+            db.set_meta(c, "jellyfin_base", "https://old.example.test")
+            sync.jellyfin_server_key = ""
+            assert sync.library_account(c) == USER_ID           # unknown: the stored owner stands
+            sync.jellyfin_server_key = "jf:another-server"
+            assert sync.library_account(c) == ""                # proven to be another server
+            sync.jellyfin_server_key = "jf:" + SERVER_ID
+            assert sync.library_account(c) == USER_ID
+
+
+def test_allowed_owner_is_let_in_when_the_library_setup_gets_no_answer(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch)
+    with client:
+        sign_in(client, fake, (USER_ID, "Viewer"))
+        wait_sync(client)
+        fake.info_failures = [httpx.ConnectError]
+        r = sign_in(other_client(client), fake, (USER_ID, "Viewer"))
+        assert r.status_code == 200 and r.json()["status"] == "ok"
+        assert fake.logged_out == ["QC-2"] and stored(cfg) == ("QC-1", USER_ID)
+
+
+def test_unclaimed_first_sign_in_without_an_answer_says_to_try_again(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch)
+    with client:
+        fake.info_failures = [httpx.ConnectError]
+        r = sign_in(client, fake, (USER_ID, "Viewer"))
+        assert r.status_code != 200
+        assert "did not answer while signing you in" in r.text
+        assert fake.logged_out == ["QC-1"] and stored(cfg)[0] is None
+
+
+def test_status_has_token_while_the_server_is_unreachable(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch, login="none")
+    with client:
+        connect_from_settings(client, fake)
+        wait_sync(client)
+        with db.session(cfg.db_path) as c:
+            c.execute("UPDATE media_servers SET reachable=0")
+        jf = client.get("/api/status").json()["jellyfin"]
+        assert jf["has_token"] is True and jf["connected"] is False
+
+
+def test_non_owner_cannot_disconnect_while_the_server_is_unknown(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch, jellyfin_allowed_users=f"{USER_ID}, {OTHER_ID}")
+    with client:
+        sign_in(client, fake, (USER_ID, "Viewer"))
+        wait_sync(client)
+        guest = other_client(client)
+        assert sign_in(guest, fake, (OTHER_ID, "Guest")).json()["status"] == "ok"
+        with db.session(cfg.db_path) as c:
+            db.set_meta(c, "jellyfin_base", "https://old.example.test")
+        client.app.state.sync.jellyfin_server_key = "jf:another-server"   # the owner reads as ""
+        r = guest.post("/api/jellyfin/logout")
+        assert r.status_code == 403 and r.json()["code"] == "jellyfin.notOwner"
+        assert stored(cfg)[0] == "QC-1"
+
+
+def test_two_overlapping_checks_of_one_settings_code_sign_in_once(tmp_path, monkeypatch):
+    from movienight import jellyfin as jf_mod
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch, login="none")
+    calls = []
+    real = jf_mod.quick_connect_sign_in
+
+    async def slow(*a, **kw):
+        calls.append(1)
+        await asyncio.sleep(0.2)
+        return await real(*a, **kw)
+
+    monkeypatch.setattr(jf_mod, "quick_connect_sign_in", slow)
+    with client:
+        d = client.post("/api/jellyfin/code").json()
+        fake.approve()
+
+        async def both():
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=client.app),
+                                         base_url=APP) as ac:
+                return await asyncio.gather(*[ac.get(f"/api/jellyfin/code/{d['id']}") for _ in range(2)])
+
+        rs = client.portal.call(both)
+        assert sorted(r.json().get("authorized") for r in rs if r.status_code == 200) == [False, True]
+        assert len(calls) == 1
+
+
+def test_queued_syncs_merge_to_all(tmp_path, monkeypatch):
+    client, fake, cfg = make_nocreds(tmp_path, monkeypatch, login="none")
+    with client:
+        sync = client.app.state.sync
+        sync.state["running"] = True
+        try:
+            sync.start_or_queue("all")
+            sync.start_or_queue("jellyfin")
+            assert sync._queued == "all"
+            sync._queued = None
+            sync.start_or_queue("jellyfin")
+            sync.start_or_queue("jellyfin")
+            assert sync._queued == "jellyfin"
+        finally:
+            sync._queued = None
+            sync.state["running"] = False

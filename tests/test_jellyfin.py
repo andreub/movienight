@@ -251,7 +251,7 @@ def test_full_sync(jf, caplog):
     assert s["sync"]["error"] is None, s["sync"]
     assert s["media_server"] == "jellyfin"
     j = s["jellyfin"]
-    assert j == {"configured": True, "connected": True, "account": "Viewer", "movies": 5,
+    assert j == {"configured": True, "connected": True, "has_token": True, "quick_connect": False, "account": "Viewer", "movies": 5,
                  "last_sync": j["last_sync"], "seen_pushed": None, "problem": None,
                  "problem_code": None, "problem_params": {}} and j["last_sync"]
     assert s["plex"]["connected"] is False and s["plex"]["servers"] == [] and s["ready"]
@@ -298,13 +298,24 @@ def test_wrong_password_records_problem(tmp_path, caplog):
 
 def test_missing_variables(tmp_path):
     fake = FakeJellyfin()
-    cfg = jf_cfg(tmp_path, jellyfin_password="")
+    cfg = jf_cfg(tmp_path, jellyfin_url="", jellyfin_user="", jellyfin_password="")
     with TestClient(create_app(cfg, transport=httpx.MockTransport(fake))) as c:
         s = c.get("/api/status").json()
-        assert s["jellyfin"]["configured"] is False and "MOVIENIGHT_JELLYFIN_PASSWORD" in s["jellyfin"]["problem"]
+        assert s["jellyfin"]["configured"] is False and "MOVIENIGHT_JELLYFIN_URL" in s["jellyfin"]["problem"]
         s = run_sync(c)
         assert "Jellyfin is selected but" in s["sync"]["error"]
     assert fake.calls == []
+
+
+def test_no_credentials_waits_for_a_settings_connect(tmp_path):
+    fake = FakeJellyfin()
+    cfg = jf_cfg(tmp_path, jellyfin_user="", jellyfin_password="")    # login=none
+    with TestClient(create_app(cfg, transport=httpx.MockTransport(fake))) as c:
+        j = c.get("/api/status").json()["jellyfin"]
+        assert j["configured"] is True and j["quick_connect"] is True and j["connected"] is False
+        assert j["problem_code"] == "jellyfin.signIn"
+        s = run_sync(c)
+        assert s["jellyfin"]["problem_code"] == "jellyfin.signIn"
 
 
 def test_jellyfin_watched_off_keeps_played_films(tmp_path):
@@ -509,7 +520,8 @@ def test_unknown_media_server(monkeypatch):
 
 
 def test_password_not_in_config_repr():
-    assert PASSWORD not in repr(Config(media_server="jellyfin", login="none", jellyfin_password=PASSWORD))
+    assert PASSWORD not in repr(Config(media_server="jellyfin", login="none", jellyfin_user="viewer",
+                                        jellyfin_password=PASSWORD))
 
 
 # --------------------------------------------------------------------------- migration 7

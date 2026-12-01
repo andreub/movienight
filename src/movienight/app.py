@@ -27,8 +27,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 from . import auth, cast, chat, completion, db, i18n, jellyfin, letterboxd as lb, library, plex, queries, seenpush, seerr, servers, tags as lbtags, version
-from .config import Config
-from .sync import SyncManager, history_token, plex_token, tmdb_counts
+from .config import Config, login_key
+from .sync import JELLYFIN_SIGN_IN, JELLYFIN_UNSET, SyncManager, history_token, plex_token, tmdb_counts
 from .util import now_iso, safe_error
 
 log = logging.getLogger("movienight")
@@ -129,6 +129,28 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
     for noisy in ("httpx", "httpcore"):          # request URLs may contain credentials
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
+    owner_cache: dict = {"at": 0.0, "value": ""}
+
+    def _invalidate_owner() -> None:
+        owner_cache["at"] = 0.0
+
+    def _jellyfin_owner() -> str:
+        """The library's Jellyfin account (user id), or "" while unclaimed (or claimed for another login or
+        another server). Cached for 2 s: it is asked on every request."""
+        now = time.monotonic()
+        if owner_cache["at"] and now - owner_cache["at"] < 2.0:
+            return owner_cache["value"]
+        with db.session(cfg.db_path) as c:
+            owner_cache["value"] = app.state.sync.library_account(c)
+        owner_cache["at"] = now
+        return owner_cache["value"]
+
+    async def _login_adopt(user: dict) -> bool:
+        try:
+            return await app.state.sync.adopt_jellyfin_token(user) == "adopted"
+        finally:
+            _invalidate_owner()
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         cfg.data_dir.mkdir(parents=True, exist_ok=True)
@@ -166,18 +188,26 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
             if "plex" in methods:
                 app.state.plex_login = auth.PlexLogin(cfg.public_url, http, cid, plex)
             if "jellyfin" in methods:
-                app.state.jellyfin_login = auth.JellyfinLogin(cfg.jellyfin_url, http, cfg.jellyfin_login_users, jellyfin,
-                                                         cfg.jellyfin_public_url)
+                # Without MOVIENIGHT_JELLYFIN_USER/PASSWORD the first Quick Connect sign-in owns the app (as with
+                # Plex) and its token reads the library; with no allow-list only that account gets in.
+                app.state.jellyfin_login = auth.JellyfinLogin(
+                    cfg.jellyfin_url, http, cfg.jellyfin_login_users, jellyfin, public_url=cfg.jellyfin_public_url,
+                    owner=_jellyfin_owner, adopt=_login_adopt)
         try:
             with db.session(cfg.db_path) as conn:
                 lb.import_dir(conn, cfg.letterboxd_dir)
         except Exception as e:  # noqa: BLE001
             log.warning("Letterboxd folder import failed: %s", safe_error(e))
         task = asyncio.create_task(sync.scheduler())
+        app.state.jellyfin_refresh = None
+        if cfg.media_server == "jellyfin" and cfg.jellyfin_configured:
+            app.state.jellyfin_refresh = asyncio.create_task(sync.refresh_jellyfin_server())
         try:
             yield
         finally:
             task.cancel()
+            if app.state.jellyfin_refresh:
+                app.state.jellyfin_refresh.cancel()
             sync.cancel_history()
             await asyncio.to_thread(cast.close_all)
             if sync._task:
@@ -645,12 +675,15 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
                 problem = sync_mgr().jellyfin_problem
                 code, code_params = sync_mgr().jellyfin_problem_code or (None, {})
                 if not cfg.jellyfin_configured:
-                    problem = ("Jellyfin is selected but MOVIENIGHT_JELLYFIN_URL, MOVIENIGHT_JELLYFIN_USER"
-                               " or MOVIENIGHT_JELLYFIN_PASSWORD is not set")
-                    code, code_params = "jellyfin.unset", {}
+                    problem, code, code_params = JELLYFIN_UNSET, "jellyfin.unset", {}
+                elif not problem and not cfg.jellyfin_has_password and not (jf and jf["access_token"]):
+                    problem, code, code_params = JELLYFIN_SIGN_IN, "jellyfin.signIn", {}
                 res["jellyfin"] = {
                     "configured": cfg.jellyfin_configured,
+                    # no user and password: Settings connects/disconnects the library with Quick Connect
+                    "quick_connect": cfg.jellyfin_configured and not cfg.jellyfin_has_password,
                     "connected": bool(cfg.jellyfin_configured and jf and jf["access_token"] and jf["reachable"]),
+                    "has_token": bool(cfg.jellyfin_configured and jf and jf["access_token"]),
                     "account": db.get_meta(c, "jellyfin_account") or None,
                     "movies": movies, "last_sync": db.get_meta(c, "jellyfin_last_sync"),
                     "seen_pushed": pushed, "problem": problem,
@@ -710,6 +743,144 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
                 if cur.rowcount == 0:
                     raise Problem(404, "server.unknown", "Unknown server")
             engine().invalidate()
+            return {"ok": True}
+
+    # ---- Jellyfin without user and password: Settings connects the library with a Quick Connect code (as Plex
+    # does with its PIN) and disconnects it again; with user and password the card stays read-only.
+    if cfg.media_server == "jellyfin" and cfg.jellyfin_configured and not cfg.jellyfin_has_password:
+        jf_codes: dict[str, dict] = {}       # handle -> {"secret", "device", "expires"}
+
+        @app.post("/api/jellyfin/code")
+        async def jellyfin_code() -> dict:
+            with db.session(cfg.db_path) as c:
+                if c.execute("SELECT 1 FROM media_servers WHERE id LIKE 'jf:%' AND access_token != ''").fetchone():
+                    raise Problem(409, "jellyfin.connected", "Jellyfin is already connected")
+            now = time.time()
+            for k in [k for k, v in jf_codes.items() if v["expires"] <= now]:
+                jf_codes.pop(k)
+            if len(jf_codes) >= 20:
+                raise Problem(429, "jellyfin.tooManyCodes", "Too many sign-in codes right now. Wait a minute and try again.")
+            device = "movienight-library-" + secrets.token_hex(8)     # its own device: never the login's ones
+            try:
+                started = await jellyfin.quick_connect_initiate(app.state.http, cfg.jellyfin_url, device)
+            except jellyfin.QuickConnectOff:
+                raise Problem(403, "jellyfin.quickConnectOff", "Quick Connect is turned off on the Jellyfin server") from None
+            except (httpx.HTTPError, jellyfin.AuthError) as e:
+                raise Problem(502, "jellyfin.unreachable", f"Jellyfin server not reachable ({safe_error(e)})") from None
+            handle = secrets.token_urlsafe(18)
+            jf_codes[handle] = {"secret": started["secret"], "device": device, "expires": now + auth.CODE_SECONDS}
+            return {"id": handle, "code": started["code"], "expires_at": int(now + auth.CODE_SECONDS),
+                    "approve_url": auth.quick_connect_url(cfg.jellyfin_url, cfg.jellyfin_public_url)}
+
+        @app.get("/api/jellyfin/code/{handle}")
+        async def jellyfin_code_check(handle: Annotated[str, PathParam(max_length=64)]) -> dict:
+            item = jf_codes.get(handle)
+            if not item or item["expires"] <= time.time():
+                jf_codes.pop(handle, None)
+                raise Problem(404, "jellyfin.codeExpired", "This code expired. Get a new one.")
+            if item.get("busy"):                 # a check of this code is still running
+                return {"authorized": False}
+            item["busy"] = True
+            try:
+                return await _jellyfin_code_check(handle, item)
+            finally:
+                item["busy"] = False
+
+        async def _jellyfin_code_check(handle: str, item: dict) -> dict:
+            base, http = cfg.jellyfin_url, app.state.http
+            # As the login's poll: a passing failure keeps the code pending, a definite answer ends it.
+            try:
+                approved = await jellyfin.quick_connect_approved(http, base, item["device"], item["secret"])
+            except httpx.HTTPStatusError as e:
+                status = e.response.status_code
+                if status == 404:
+                    jf_codes.pop(handle, None)
+                    raise Problem(404, "jellyfin.codeExpired", "This code expired. Get a new one.") from None
+                if status in (401, 403):                               # turned off since the code was given
+                    jf_codes.pop(handle, None)
+                    raise Problem(403, "jellyfin.quickConnectOff",
+                                  "Quick Connect is turned off on the Jellyfin server") from None
+                log.warning("Jellyfin Quick Connect check failed (HTTP %s); still waiting", status)
+                return {"authorized": False}
+            except httpx.TransportError as e:
+                log.warning("Jellyfin Quick Connect check failed (%s); still waiting", type(e).__name__)
+                return {"authorized": False}
+            if not approved:
+                return {"authorized": False}
+            try:
+                user = await jellyfin.quick_connect_sign_in(http, base, item["device"], item["secret"])
+            except jellyfin.AuthError:
+                jf_codes.pop(handle, None)
+                raise Problem(403, "jellyfin.notConfirmed", "Jellyfin did not confirm the sign-in. Try again.") from None
+            except httpx.HTTPStatusError as e:                         # the server answered with an error: retry
+                log.warning("Jellyfin Quick Connect sign-in failed (HTTP %s); will retry", e.response.status_code)
+                return {"authorized": False}
+            except httpx.TransportError as e:
+                # No answer: the secret may be used up already, so a retry would only get a 404.
+                jf_codes.pop(handle, None)
+                log.warning("Jellyfin Quick Connect sign-in got no answer (%s); the code is done", type(e).__name__)
+                raise Problem(502, "jellyfin.noAnswer",
+                              "Jellyfin did not answer while signing you in. Try again with a new code.") from None
+            jf_codes.pop(handle, None)                                 # single use
+            kept = False
+            try:                       # whatever happens, a token that is not the library's is signed out
+                try:
+                    # with the Jellyfin login the library's account is also the app's owner: only it may connect again
+                    try:
+                        result = await sync_mgr().adopt_jellyfin_token(
+                            user, any_account="jellyfin" not in cfg.login_methods)
+                    finally:
+                        _invalidate_owner()
+                except httpx.HTTPError as e:
+                    raise Problem(502, "jellyfin.unreachable", f"Jellyfin server not reachable ({safe_error(e)})",
+                                  error=safe_error(e)) from None
+                kept = result == "adopted"
+                if result in ("adopted", "connected"):                 # "connected": another code won the race
+                    return {"authorized": True}
+                if result == "password":                               # not mounted then; defensive
+                    raise Problem(409, "jellyfin.connected", "Jellyfin is already connected")
+                with db.session(cfg.db_path) as c:
+                    account = db.get_meta(c, "jellyfin_account") or ""
+                raise Problem(403, "jellyfin.otherAccount", f"Sign in as the library's account ({account})",
+                              account=account)
+            finally:
+                if not kept:
+                    try:
+                        await jellyfin.logout(http, base, item["device"], user["token"])
+                    except httpx.HTTPError as e:
+                        log.warning("could not end the Jellyfin sign-in: %s", type(e).__name__)
+
+        @app.post("/api/jellyfin/logout")
+        async def jellyfin_logout(request: Request) -> dict:
+            """Disconnect the library: its token is signed out on the server and the library forgotten. The
+            library's account stays the app's owner (as with Plex), and connects it again from Settings. With
+            the Jellyfin login only that account may do it."""
+            sync = sync_mgr()
+            async with sync.jellyfin_auth_lock:         # serialised with adopt and a running sync's final store
+                with db.session(cfg.db_path) as c:
+                    row = c.execute("SELECT base_url, access_token FROM media_servers WHERE id LIKE 'jf:%'"
+                                    " ORDER BY id LIMIT 1").fetchone()
+                    cid = db.client_id(c)
+                    owner = sync.library_account(c) or db.get_meta(c, "jellyfin_user_id") or ""
+                if "jellyfin" in cfg.login_methods and owner:
+                    session = getattr(request.state, "session", None)
+                    who = session.sub.partition(":")[2] if session and session.sub.startswith("jellyfin:") else ""
+                    if not who or login_key(who) != login_key(owner):
+                        raise Problem(403, "jellyfin.notOwner", "Only the library's account can disconnect it")
+                if row is not None and row["access_token"]:
+                    try:
+                        await jellyfin.logout(app.state.http, row["base_url"], cid, row["access_token"])
+                    except httpx.HTTPError as e:       # it may already be gone; it is forgotten here either way
+                        log.warning("could not sign the library out of Jellyfin: %s", type(e).__name__)
+                with db.session(cfg.db_path) as c:
+                    for t in ("media_items", "movies", "media_servers", "dismissals"):
+                        c.execute(f"DELETE FROM {t}")           # fixed table names
+                    db.set_meta(c, "jellyfin_last_sync", None)
+            for f in cfg.image_dir.glob("*.img"):     # cached by movie id, and the ids start over
+                f.unlink(missing_ok=True)
+            sync.jellyfin_problem = sync.jellyfin_problem_code = None
+            engine().invalidate()
+            _invalidate_owner()
             return {"ok": True}
 
     # ---- sync / import

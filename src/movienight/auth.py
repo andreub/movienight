@@ -21,6 +21,7 @@ import logging
 import secrets
 import time
 import urllib.parse
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 import httpx
@@ -336,39 +337,58 @@ class PlexLogin:
         return account, token, item["next"]
 
 
+def quick_connect_url(base: str, public_url: str = "") -> str | None:
+    """Where a signed-in user enters a Quick Connect code in Jellyfin Web: the public URL when set; else the
+    server URL, unless it looks reachable from the backend only (localhost, a compose service name): None."""
+    if public_url:
+        return public_url.rstrip("/") + "/web/#/quickconnect"
+    base = base.rstrip("/")
+    host = (urllib.parse.urlsplit(base).hostname or "").lower()
+    if (host in ("localhost", "0.0.0.0", "::", "::1", "host.docker.internal") or host.startswith("127.")
+            or host.endswith((".internal", ".local", ".localhost", ".svc", ".cluster.local"))
+            or "." not in host and ":" not in host):
+        return None
+    return base + "/web/#/quickconnect"
+
+
 class JellyfinLogin:
     """Sign in with Jellyfin Quick Connect: MovieNight shows a code, the user enters it in a Jellyfin app
     where they are already signed in (Settings > Quick Connect), and MovieNight polls until it is approved.
 
     Each sign-in uses its own DeviceId: Jellyfin drops the older tokens of a DeviceId when it signs it in
     again, and the library sync's token must survive. The token Quick Connect hands over is logged out at
-    once: only who signed in is needed. `allowed`: lower-cased Jellyfin user names or ids."""
+    once (only who signed in is needed), unless `adopt` keeps it for the library.
 
-    def __init__(self, base: str, http: httpx.AsyncClient, allowed: set[str], jf_api, public_url: str = ""):
+    `allowed`: lower-cased Jellyfin user names or ids. When it is empty, `owner()` names the one user let in
+    (the library's account); with no owner yet, the first sign-in is let in and `adopt` makes it the owner.
+    `adopt(user)`: called once a sign-in is let in; True when it kept the token for the library (not logged out)."""
+
+    def __init__(self, base: str, http: httpx.AsyncClient, allowed: set[str], jf_api, *,
+                 owner: Callable[[], str], adopt: Callable[[dict], Awaitable[bool]], public_url: str = ""):
         self.base = base.rstrip("/")
         self.public_url = public_url.rstrip("/")             # MOVIENIGHT_JELLYFIN_PUBLIC_URL, for the link only
         self.http = http
         self.allowed = {login_key(a)[:NAME_MAX] for a in allowed}       # names are compared as the session keeps them
         self.jf = jf_api
+        self.owner = owner
+        self.adopt = adopt
         self._codes: dict[str, dict] = {}                    # handle -> secret, device, nonce, next, expires
         self._code_starts: list[float] = []
         self._client_starts: dict[str, list[float]] = {}     # the same, per client address
 
     @property
     def approve_url(self) -> str | None:
-        """Where a signed-in user enters the code in Jellyfin Web: the public URL when set; else the server
-        URL, unless it looks reachable from the backend only (localhost, a compose service name): None."""
-        if self.public_url:
-            return self.public_url + "/web/#/quickconnect"
-        host = (urllib.parse.urlsplit(self.base).hostname or "").lower()
-        if (host in ("localhost", "0.0.0.0", "::", "::1", "host.docker.internal") or host.startswith("127.")
-                or host.endswith((".internal", ".local", ".localhost", ".svc", ".cluster.local"))
-                or "." not in host and ":" not in host):
-            return None
-        return self.base + "/web/#/quickconnect"
+        return quick_connect_url(self.base, self.public_url)
 
     def allows(self, user_id: str, name: str) -> bool:
-        return bool({login_key(user_id), name[:NAME_MAX].lower()} & self.allowed)
+        if self.allowed:
+            return bool({login_key(user_id), name[:NAME_MAX].lower()} & self.allowed)
+        owner = self.owner()
+        return bool(owner) and login_key(user_id) == login_key(owner)
+
+    def _unclaimed(self) -> bool:
+        """No allow-list and no owner yet: the first sign-in becomes the owner (through `adopt`)."""
+        return not self.allowed and not self.owner()
 
     def _take_start(self, client: str) -> None:
         now = time.time()
@@ -410,9 +430,16 @@ class JellyfinLogin:
             raise CodeExpired("This code expired. Get a new one.")
         if not nonce or not hmac.compare_digest(nonce, item["nonce"]):
             raise LoginError("This code belongs to another sign-in")
-        if now - item["checked"] < CODE_POLL_SECONDS:
+        if item.get("busy") or now - item["checked"] < CODE_POLL_SECONDS:
             return None
         item["checked"] = now
+        item["busy"] = True
+        try:
+            return await self._poll_checked(handle, item)
+        finally:
+            item["busy"] = False
+
+    async def _poll_checked(self, handle: str, item: dict) -> tuple[Session, str] | None:
         # A passing failure (Jellyfin restarting, a timeout, a 5xx) keeps the code pending: the user may
         # approve it meanwhile, and the code's own expiry still ends the wait.
         try:
@@ -447,14 +474,30 @@ class JellyfinLogin:
             log.warning("Jellyfin Quick Connect sign-in got no answer (%s); the code is done", type(e).__name__)
             raise LoginError("Jellyfin did not answer while signing you in. Try again with a new code.") from e
         self._codes.pop(handle, None)                        # single use
-        try:
-            await self.jf.logout(self.http, self.base, item["device"], user["token"])
-        except httpx.HTTPError as e:                         # harmless: it shows up under Dashboard > Devices
-            log.warning("could not end the Jellyfin login session: %s", type(e).__name__)
         name = user["name"][:NAME_MAX]                       # what the session keeps, and _session_ok checks
-        if not self.allows(user["user_id"], name):
+        let_in = self.allows(user["user_id"], name) or self._unclaimed()
+        kept = adopt_failed = False
+        try:
+            if let_in:
+                try:
+                    kept = await self.adopt({**user, "name": name})
+                except httpx.HTTPError as e:
+                    log.warning("could not set up the Jellyfin library at sign-in: %s", type(e).__name__)
+                    adopt_failed = True
+        finally:
+            if not kept:
+                await self._end(item["device"], user["token"])
+        if not self.allows(user["user_id"], name):           # first sign-in: adopt has made it the owner
+            if adopt_failed:
+                raise LoginError("Jellyfin did not answer while signing you in. Try again with a new code.")
             raise LoginError("This Jellyfin user is not allowed to use MovieNight")
         return Session("jellyfin:" + user["user_id"], name), item["next"]
+
+    async def _end(self, device: str, token: str) -> None:
+        try:
+            await self.jf.logout(self.http, self.base, device, token)
+        except httpx.HTTPError as e:                         # harmless: it shows up under Dashboard > Devices
+            log.warning("could not end the Jellyfin login session: %s", type(e).__name__)
 
 
 def is_owner(account: dict, owner: str) -> bool:

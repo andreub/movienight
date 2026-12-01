@@ -6,11 +6,12 @@ import asyncio
 import json
 import logging
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 
 import httpx
 
 from . import completion, i18n, jellyfin, letterboxd as lb, library, plex, plex_history, seenpush, servers
-from .config import Config
+from .config import Config, login_key
 from .db import client_id, connect, get_meta, set_meta
 from .tmdb import Tmdb, TmdbError
 from .util import norm_title, now_iso, safe_error
@@ -23,6 +24,8 @@ def _i18n_fresh_sql() -> str:
 log = logging.getLogger("movienight.sync")
 CHUNK = 32
 FOLLOWUP_DELAY = 30 * 60      # seconds until the next plex.tv catch-up batch while rows remain
+JELLYFIN_UNSET = "Jellyfin is selected but MOVIENIGHT_JELLYFIN_URL is not set"
+JELLYFIN_SIGN_IN = "Connect Jellyfin with a Quick Connect code"
 
 
 def plex_token(conn, cfg: Config) -> str:
@@ -42,6 +45,7 @@ class SyncManager:
         self.tmdb = Tmdb(http, cfg.tmdb_token)
         self.state = {"running": False, "stage": "idle", "done": 0, "total": 0, "error": None}
         self._task: asyncio.Task | None = None
+        self._queued: str | None = None        # a sync asked for while another one ran: started right after it
         self._errors: list[str] = []
         self.media = servers.backend(cfg)
         self.push_lock = asyncio.Lock()        # seen-mark pushes to the media server: one writer at a time
@@ -51,6 +55,8 @@ class SyncManager:
         self._followup: asyncio.Task | None = None
         self.followup_delay = FOLLOWUP_DELAY
         self.jellyfin_auth_lock = asyncio.Lock()   # Jellyfin sign-ins (sync, remote play): one device id, one token
+        # key (jf:<ServerId>) of the server at the current MOVIENIGHT_JELLYFIN_URL, as learned in this process
+        self.jellyfin_server_key: str = ""
         self.jellyfin_problem: str | None = None
         # the same problem as a catalogue code + params, so the web UI can word it (apiError.<code>)
         self.jellyfin_problem_code: tuple[str, dict] | None = None
@@ -67,9 +73,17 @@ class SyncManager:
         self._task = asyncio.create_task(self._run(what))
         return True
 
+    def start_or_queue(self, what: str) -> None:
+        """Start a sync, or run it right after the one in progress (which may have read what changed)."""
+        if not self.start(what):
+            self._queued = what if self._queued in (None, what) else "all"
+
     async def wait(self) -> None:
-        if self._task:
-            await self._task
+        while self._task is not None:
+            task = self._task
+            await task
+            if self._task is task:          # no queued run took its place
+                break
 
     def _progress(self, done: int, total: int) -> None:
         self.state["done"], self.state["total"] = done, total
@@ -96,9 +110,15 @@ class SyncManager:
                     raise
                 except Exception as e:  # noqa: BLE001 - never crash the app
                     self._fail(name, e)
+        except asyncio.CancelledError:
+            self._queued = None
+            raise
         finally:
             self.state.update(running=False, stage="idle", done=0, total=0,
                               error="; ".join(self._errors) or None)
+            queued, self._queued = self._queued, None
+            if queued:
+                self.start(queued)
 
     async def scheduler(self) -> None:
         """Initial sync, then one every `sync_hours`."""
@@ -206,14 +226,14 @@ class SyncManager:
             await asyncio.sleep(5)
 
     async def stage_jellyfin(self) -> None:
-        """Sign in (or reuse the stored token), read the movie library, push seen marks if enabled."""
+        """Sign in (or reuse the stored token), read the movie library, push seen marks if enabled. Without a
+        user name and password the token comes from the owner's Quick Connect sign-in (see app.py)."""
         if self.cfg.media_server != "jellyfin":
             return
         cfg = self.cfg
         self.jellyfin_problem = self.jellyfin_problem_code = None
         if not cfg.jellyfin_configured:
-            self.jellyfin_problem = ("Jellyfin is selected but MOVIENIGHT_JELLYFIN_URL, MOVIENIGHT_JELLYFIN_USER"
-                                     " or MOVIENIGHT_JELLYFIN_PASSWORD is not set")
+            self.jellyfin_problem = JELLYFIN_UNSET
             self.jellyfin_problem_code = ("jellyfin.unset", {})
             raise RuntimeError(self.jellyfin_problem)
         base = cfg.jellyfin_url.rstrip("/")
@@ -235,9 +255,29 @@ class SyncManager:
                 self.jellyfin_problem = f"Jellyfin server not reachable ({safe_error(e)})"
                 self.jellyfin_problem_code = ("jellyfin.unreachable", {"error": safe_error(e)})
                 raise
+            self.jellyfin_server_key = jellyfin.server_key(info["id"])
+            if (not same_login and row is not None and row["id"] == self.jellyfin_server_key
+                    and (get_meta(conn, "jellyfin_login") or "") == cfg.jellyfin_user.lower()):
+                # the same server under another URL: its token still works (and is stored under the new URL below)
+                same_login, token, server_id = True, row["access_token"] or "", row["id"]
 
             async def sign_in() -> None:
                 nonlocal token, user_id, server_id
+                if not cfg.jellyfin_has_password:     # only the owner's next Quick Connect sign-in brings a token
+                    if row is not None and row["access_token"]:
+                        async with self.jellyfin_auth_lock:
+                            # only the rejected token: an adopt may have stored a new one meanwhile
+                            cleared = conn.execute("UPDATE media_servers SET access_token='' WHERE id=?"
+                                                   " AND access_token=?", (row["id"], row["access_token"])).rowcount
+                            conn.commit()
+                        if cleared and not same_login:      # another context's token: do not leave it live
+                            try:
+                                await jellyfin.logout(self.http, row["base_url"] or base, cid, row["access_token"])
+                            except httpx.HTTPError as e:
+                                log.warning("could not end the old Jellyfin sign-in: %s", type(e).__name__)
+                    self.jellyfin_problem = JELLYFIN_SIGN_IN
+                    self.jellyfin_problem_code = ("jellyfin.signIn", {})
+                    raise RuntimeError(self.jellyfin_problem)
                 async with self.jellyfin_auth_lock:
                     try:
                         a = await jellyfin.authenticate(self.http, base, cid, cfg.jellyfin_user, cfg.jellyfin_password)
@@ -250,6 +290,8 @@ class SyncManager:
                     set_meta(conn, "jellyfin_user_id", user_id)
                     set_meta(conn, "jellyfin_account", a["name"])
                     set_meta(conn, "jellyfin_login", cfg.jellyfin_user.lower())
+                    set_meta(conn, "jellyfin_base", base)
+                    set_meta(conn, "jellyfin_server", server_id)
                     self._store_jellyfin_server(conn, server_id, info["name"], base, token)
 
             if not token or not user_id:
@@ -261,13 +303,20 @@ class SyncManager:
                     raise
                 await sign_in()                    # token revoked or expired: sign in again, once
                 items = await jellyfin.fetch_movies(self.http, base, cid, token, user_id, self._progress)
-            self._store_jellyfin_server(conn, server_id, info["name"], base, token)
-            library.store_server_items(conn, server_id, items)
-            conn.execute("UPDATE media_servers SET last_sync=? WHERE id=?", (now_iso(), server_id))
-            conn.commit()
-            library.assign_movies(conn)
-            set_meta(conn, "jellyfin_last_sync", now_iso())
-            conn.commit()
+            async with self.jellyfin_auth_lock:     # serialised with adopt and disconnect
+                if not cfg.jellyfin_has_password:
+                    now = conn.execute("SELECT access_token FROM media_servers WHERE id=?", (server_id,)).fetchone()
+                    if now is None or now["access_token"] != token:
+                        log.info("jellyfin library changed during the sync; results dropped")
+                        return
+                self._store_jellyfin_server(conn, server_id, info["name"], base, token)
+                library.store_server_items(conn, server_id, items)
+                conn.execute("UPDATE media_servers SET last_sync=? WHERE id=?", (now_iso(), server_id))
+                conn.commit()
+                library.assign_movies(conn)
+                set_meta(conn, "jellyfin_base", base)       # follows a URL change of the same server
+                set_meta(conn, "jellyfin_last_sync", now_iso())
+                conn.commit()
             self.jellyfin_problem = self.jellyfin_problem_code = None
             if cfg.push_seen:
                 try:
@@ -288,7 +337,16 @@ class SyncManager:
         the new token, or None when that is not possible (other server, bad credentials, unreachable). Callers
         share one device id, so sign-ins are serialised and a token already replaced meanwhile is just reused."""
         cfg = self.cfg
-        if not cfg.jellyfin_configured:
+        if not cfg.jellyfin_has_password:           # a Quick Connect token: only the owner can bring a new one
+            if rejected:                            # forget the dead token, so Settings can connect again
+                async with self.jellyfin_auth_lock:
+                    conn = connect(cfg.db_path)
+                    try:
+                        conn.execute("UPDATE media_servers SET access_token='' WHERE id=? AND access_token=?",
+                                     (server_id, rejected))
+                        conn.commit()
+                    finally:
+                        conn.close()
             return None
         base = cfg.jellyfin_url.rstrip("/")
         async with self.jellyfin_auth_lock:
@@ -307,8 +365,11 @@ class SyncManager:
                     key = (await jellyfin.server_info(self.http, base))["id"]
                 if jellyfin.server_key(key) != server_id:
                     return None
+                self.jellyfin_server_key = server_id
                 conn.execute("UPDATE media_servers SET access_token=? WHERE id=?", (a["token"], server_id))
                 set_meta(conn, "jellyfin_user_id", a["user_id"])
+                set_meta(conn, "jellyfin_base", base)
+                set_meta(conn, "jellyfin_server", server_id)
                 conn.commit()
                 return a["token"]
             except (jellyfin.AuthError, httpx.HTTPError) as e:
@@ -316,6 +377,94 @@ class SyncManager:
                 return None
             finally:
                 conn.close()
+
+    async def refresh_jellyfin_server(self) -> None:
+        """Learn the key of the server at the configured URL, so an owner stored for the same server under
+        another URL string is recognised without waiting for a sync. Retries (30 s, doubling up to 300 s) until
+        it answers, or until a sync or an adopt has learned the key meanwhile."""
+        cfg = self.cfg
+        if cfg.media_server != "jellyfin" or not cfg.jellyfin_configured:
+            return
+        delay = 30.0
+        while not self.jellyfin_server_key:
+            try:
+                info = await jellyfin.server_info(self.http, cfg.jellyfin_url.rstrip("/"))
+            except httpx.HTTPError as e:
+                log.warning("could not read the Jellyfin server id: %s", safe_error(e))
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 300.0)
+                continue
+            if info["id"] and not self.jellyfin_server_key:
+                self.jellyfin_server_key = jellyfin.server_key(info["id"])
+            return
+
+    def library_account(self, conn) -> str:
+        """The Jellyfin account (user id) the library belongs to, or "" before the first sign-in. It only counts
+        when it was stored for this login. After a URL change with the server not yet identified the stored
+        owner stands (fail closed); only a server proven to be a different one, or a changed login, unclaims."""
+        cfg = self.cfg
+        if (get_meta(conn, "jellyfin_login") or "") != cfg.jellyfin_user.lower():
+            return ""
+        uid = get_meta(conn, "jellyfin_user_id") or ""
+        if not uid:
+            return ""
+        if get_meta(conn, "jellyfin_base") == cfg.jellyfin_url.rstrip("/"):
+            return uid
+        stored = get_meta(conn, "jellyfin_server")
+        if not stored:
+            row = conn.execute("SELECT id FROM media_servers WHERE id LIKE 'jf:%' ORDER BY id LIMIT 1").fetchone()
+            stored = row["id"] if row else ""
+        if self.jellyfin_server_key and stored and stored != self.jellyfin_server_key:
+            return ""                    # proven to be another server
+        return uid                       # same server, or not known yet: the stored owner stands
+
+    async def adopt_jellyfin_token(self, user: dict, any_account: bool = False
+                                   ) -> Literal["adopted", "connected", "other", "password"]:
+        """Without MOVIENIGHT_JELLYFIN_USER/PASSWORD the library reads Jellyfin with the token of a Quick Connect
+        sign-in (`user`: {"token", "user_id", "name", "server_id"}): the first one, which makes that account the
+        library's (and, with the Jellyfin login, the app's owner), or that same account's again once its token was
+        rejected. `any_account`: another account may take over a disconnected library (Settings without the
+        Jellyfin login, where no owner depends on it, as with Plex). Returns "adopted" (the token was kept, a sync
+        runs: it must not be logged out), "connected" (the library already has a token: the caller logs this one
+        out), "other" (the library belongs to another account) or "password" (never adopts: user and password, or
+        no URL). Raises httpx.HTTPError when the server cannot be reached."""
+        cfg = self.cfg
+        if cfg.jellyfin_has_password or not cfg.jellyfin_url:
+            return "password"
+        base = cfg.jellyfin_url.rstrip("/")
+        old: tuple[str, str] | None = None         # a token this adopt replaced: it must not stay live
+        async with self.jellyfin_auth_lock:
+            conn = connect(cfg.db_path)
+            try:
+                info = await jellyfin.server_info(self.http, base)     # first: a URL change must not unclaim
+                self.jellyfin_server_key = jellyfin.server_key(info["id"])
+                account = self.library_account(conn)
+                if account and not any_account and login_key(account) != login_key(user["user_id"]):
+                    return "other"                      # the library belongs to another account
+                row = conn.execute("SELECT base_url, access_token FROM media_servers WHERE id LIKE 'jf:%'"
+                                   " ORDER BY id LIMIT 1").fetchone()
+                if account and row is not None and row["access_token"] and row["base_url"] == base:
+                    return "connected"
+                if row is not None and row["access_token"] and row["access_token"] != user["token"]:
+                    old = (row["access_token"], row["base_url"] or base)
+                server_id = jellyfin.server_key(user["server_id"] or info["id"])
+                set_meta(conn, "jellyfin_user_id", user["user_id"])
+                set_meta(conn, "jellyfin_account", user["name"])
+                set_meta(conn, "jellyfin_login", cfg.jellyfin_user.lower())
+                set_meta(conn, "jellyfin_base", base)
+                set_meta(conn, "jellyfin_server", server_id)
+                self._store_jellyfin_server(conn, server_id, info["name"], base, user["token"])
+                cid = client_id(conn)
+            finally:
+                conn.close()
+        if old:
+            try:
+                await jellyfin.logout(self.http, old[1], cid, old[0])
+            except httpx.HTTPError as e:
+                log.warning("could not end the old Jellyfin sign-in: %s", type(e).__name__)
+        self.jellyfin_problem = self.jellyfin_problem_code = None
+        self.start_or_queue("jellyfin")
+        return "adopted"
 
     @staticmethod
     def _store_jellyfin_server(conn, server_id: str, name: str, base: str, token: str) -> None:
