@@ -24,9 +24,8 @@ def _i18n_fresh_sql() -> str:
 log = logging.getLogger("movienight.sync")
 CHUNK = 32
 FOLLOWUP_DELAY = 30 * 60      # seconds until the next plex.tv catch-up batch while rows remain
-JELLYFIN_UNSET = ("Jellyfin is selected but MOVIENIGHT_JELLYFIN_URL is not set, or neither MOVIENIGHT_JELLYFIN_USER"
-                  " and MOVIENIGHT_JELLYFIN_PASSWORD nor the Jellyfin login (MOVIENIGHT_LOGIN=jellyfin) is set")
-JELLYFIN_SIGN_IN = "Sign in with Jellyfin (Quick Connect) as the library's account to connect the library"
+JELLYFIN_UNSET = "Jellyfin is selected but MOVIENIGHT_JELLYFIN_URL is not set"
+JELLYFIN_SIGN_IN = "Connect Jellyfin with a Quick Connect code"
 
 
 def plex_token(conn, cfg: Config) -> str:
@@ -406,13 +405,16 @@ class SyncManager:
             return ""
         return get_meta(conn, "jellyfin_user_id") or ""
 
-    async def adopt_jellyfin_token(self, user: dict) -> Literal["adopted", "connected", "other", "password"]:
+    async def adopt_jellyfin_token(self, user: dict, any_account: bool = False
+                                   ) -> Literal["adopted", "connected", "other", "password"]:
         """Without MOVIENIGHT_JELLYFIN_USER/PASSWORD the library reads Jellyfin with the token of a Quick Connect
         sign-in (`user`: {"token", "user_id", "name", "server_id"}): the first one, which makes that account the
-        library's (and the app's owner), or that same account's again once its token was rejected. Returns
-        "adopted" (the token was kept, a sync runs: it must not be logged out), "connected" (the library already
-        has a token: the caller logs this one out), "other" (the library belongs to another account) or "password"
-        (never adopts: user and password, or no URL). Raises httpx.HTTPError when the server cannot be reached."""
+        library's (and, with the Jellyfin login, the app's owner), or that same account's again once its token was
+        rejected. `any_account`: another account may take over a disconnected library (Settings without the
+        Jellyfin login, where no owner depends on it, as with Plex). Returns "adopted" (the token was kept, a sync
+        runs: it must not be logged out), "connected" (the library already has a token: the caller logs this one
+        out), "other" (the library belongs to another account) or "password" (never adopts: user and password, or
+        no URL). Raises httpx.HTTPError when the server cannot be reached."""
         cfg = self.cfg
         if cfg.jellyfin_has_password or not cfg.jellyfin_url:
             return "password"
@@ -424,7 +426,7 @@ class SyncManager:
                 info = await jellyfin.server_info(self.http, base)     # first: a URL change must not unclaim
                 self.jellyfin_server_key = jellyfin.server_key(info["id"])
                 account = self.library_account(conn)
-                if account and login_key(account) != login_key(user["user_id"]):
+                if account and not any_account and login_key(account) != login_key(user["user_id"]):
                     return "other"                      # the library belongs to another account
                 row = conn.execute("SELECT base_url, access_token FROM media_servers WHERE id LIKE 'jf:%'"
                                    " ORDER BY id LIMIT 1").fetchone()

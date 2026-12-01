@@ -69,7 +69,7 @@ network.
 - **Plex**: connect with a PIN login (plex.tv). Movie libraries from every server you own or
   have been shared are indexed; the first reachable connection is used.
 - **Jellyfin** (instead of Plex): user name and password from the environment, or the token of a Quick Connect
-  sign-in; the movies that account can see are indexed.
+  sign-in (at login or "Connect Jellyfin" in Settings); the movies that account can see are indexed.
 - **TMDB**: metadata (genres, cast, crew, keywords, posters, ratings) and recommendations.
   Responses are cached forever in the local database.
 
@@ -439,11 +439,20 @@ ring) and opens Plex links in the Plex app, as on phones.
   (`POST /Users/AuthenticateByName`), keeps the access token in its database and signs in again if the server
   rejects it. Fully unattended, suited to automated deploys. The password is read from the environment and never
   stored, logged or returned by the API. Setting only one of the two stops the app at start.
-- Neither set: the token of a Quick Connect sign-in is the library token, see [Login](#login). Until someone
-  signs in there is no library.
+- Neither set: the token of a Quick Connect sign-in is the library token, from the Jellyfin login (see
+  [Login](#login)) or from "Connect Jellyfin" in Settings, with any `MOVIENIGHT_LOGIN` (`none` and `oidc` too, as
+  with Plex's PIN). Until someone connects there is no library.
 
-Settings shows a read-only Jellyfin card (account, film count, any problem, "Sync now"); there is no
-connection form. What the account played in Jellyfin counts as watched (`MOVIENIGHT_JELLYFIN_WATCHED=0`
+With user and password, Settings shows a read-only Jellyfin card (account, film count, any problem, "Sync now").
+With neither set, the card works like Plex's. Not connected, "Connect Jellyfin" shows a 6-digit Quick Connect
+code (with a link to `/web/#/quickconnect` when that URL is reachable from browsers, as on the login page); enter
+it in a Jellyfin app signed in as the library's account, and MovieNight keeps that token as the library token and
+syncs. If there is no library account yet (e.g. with `MOVIENIGHT_JELLYFIN_ALLOWED_USERS` and nobody connected),
+the account that approves becomes the library's; any other account is refused ("Sign in as the library's
+account"). Without the Jellyfin login (`none`, `oidc`) any account may connect, also after a disconnect.
+Connected, "Disconnect Jellyfin" signs that token out in Jellyfin and forgets the library (films,
+hidden films, image cache) until connected again; the library's account stays the app's owner, as with "Sign out
+of Plex". The Settings code uses its own Jellyfin device, separate from the login's. What the account played in Jellyfin counts as watched (`MOVIENIGHT_JELLYFIN_WATCHED=0`
 turns that off), "Open in Jellyfin Web" opens the film in the Jellyfin web app (at `MOVIENIGHT_JELLYFIN_PUBLIC_URL`
 when set, for setups where MovieNight reaches Jellyfin by an internal name such as `http://jellyfin:8096`; "Play on <device>"
 starts it on an open Jellyfin app, see Play on your TV), and with
@@ -497,9 +506,12 @@ Without `MOVIENIGHT_JELLYFIN_USER`/`_PASSWORD` (only `MOVIENIGHT_JELLYFIN_URL` s
 in with Quick Connect owns the app (like Plex's first sign-in) and MovieNight keeps that sign-in's token as the
 library token. That is the library's account: its played films count as watched, and remote play needs the Jellyfin
 app signed in as it. With `MOVIENIGHT_JELLYFIN_ALLOWED_USERS` the first listed user to sign in provides the token.
+Ownership follows the Jellyfin server (its ServerId): another address of the same server in `MOVIENIGHT_JELLYFIN_URL`
+keeps the owner, while switching between user/password and Quick Connect (or changing `MOVIENIGHT_JELLYFIN_USER`)
+resets it and the next sign-in becomes the owner.
 If Jellyfin later rejects the token (the device signed out under Dashboard › Devices, a password change), Settings
-asks to sign in with Quick Connect as the library's account; MovieNight cannot sign in again by itself, so sync and
-remote play stop until then.
+asks to connect again: "Connect Jellyfin" there (Quick Connect as the library's account) or signing in again
+through this page. MovieNight cannot sign in again by itself, so sync and remote play stop until then.
 
 Each sign-in uses its own Jellyfin device, and MovieNight signs it out as soon as it knows who you are. The
 exception is the sign-in whose token became the library token (no user and password): that device stays under
@@ -507,8 +519,14 @@ Dashboard › Devices. Later sign-ins never touch the library's session. Only if
 sign-in completes can a device remain there; the page then asks for a new code.
 
 Other modes: `MOVIENIGHT_LOGIN=oidc` leaves only OIDC (below), and `MOVIENIGHT_LOGIN=none` turns login off (private
-network only); in both, without the Quick Connect login nothing can provide the library token, so
-`MOVIENIGHT_JELLYFIN_USER`/`_PASSWORD` are required (Settings shows the "not set" problem otherwise). Without
+network only; to let everyone in and connect from Settings, set `none`, since an empty `MOVIENIGHT_LOGIN` means the
+Jellyfin login). In both, without `MOVIENIGHT_JELLYFIN_USER`/`_PASSWORD` the library is connected from Settings
+("Connect Jellyfin", Quick Connect code), as Plex's PIN: with no Jellyfin login there is no app owner tied to
+Jellyfin, so any Jellyfin account may connect it, also replacing a previous one after "Disconnect Jellyfin". With
+the Jellyfin login the rules above stay: the first sign-in owns the app and only the library's account may
+reconnect. With combined methods (`MOVIENIGHT_LOGIN=jellyfin,oidc`) the library's account remains the owner: an
+OIDC session can neither disconnect the library nor connect another Jellyfin account from Settings once an owner
+exists. Settings shows the "not set" problem only without `MOVIENIGHT_JELLYFIN_URL`. Without
 `MOVIENIGHT_JELLYFIN_URL` the Jellyfin login cannot run, and with no other login the app answers 503 instead of
 running open. `MOVIENIGHT_LOGIN=plex` with Jellyfin (or `jellyfin` with Plex), or only one of
 `MOVIENIGHT_JELLYFIN_USER`/`_PASSWORD`, stops the app at start.

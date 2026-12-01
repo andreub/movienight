@@ -111,8 +111,8 @@ class Config:
     @property
     def jellyfin_configured(self) -> bool:
         """The library can be reached: with the user name and password, or, without them, with the token of
-        a Quick Connect sign-in (the Jellyfin login hands it over)."""
-        return bool(self.jellyfin_url and (self.jellyfin_has_password or "jellyfin" in self.login_methods))
+        a Quick Connect sign-in (the Jellyfin login, or "Connect Jellyfin" in Settings, hands it over)."""
+        return bool(self.jellyfin_url)
 
     @property
     def jellyfin_login_users(self) -> set[str]:

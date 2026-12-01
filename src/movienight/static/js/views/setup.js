@@ -76,7 +76,7 @@ export function mount(root) {
 
   return {
     update() {},
-    destroy() { unsubscribe(); plex.destroy(); },
+    destroy() { unsubscribe(); plex.destroy(); jf.destroy(); },
   };
 }
 
@@ -329,7 +329,90 @@ function plexStep() {
 function jellyfinStep() {
   const s = step(2, 'Jellyfin', t('setup.jf.desc'));
   const body = h('div');
-  s.content.append(body);
+  const codeArea = h('div', { class: 'pin', 'aria-live': 'polite' });
+  s.content.append(body, codeArea);
+  let poll = null;
+  let alive = true;
+  let waiting = false; // a Quick Connect code is on screen
+  let requesting = false; // the code request is in flight
+  let gen = 0; // bumped on every stop, so an in-flight check can tell it was superseded
+  function stopPolling() { clearTimeout(poll); poll = null; waiting = false; gen++; }
+
+  const connect = h('button', { class: 'btn btn--primary', type: 'button', onclick: startCode }, t('setup.jf.connect'));
+
+  async function startCode() {
+    stopPolling();
+    const myGen = ++gen; // a status refresh or destroy() during the request bumps gen and supersedes it
+    requesting = true;
+    connect.disabled = true;
+    fill(codeArea, h('p', { class: 'help', text: t('setup.jf.asking') }));
+    let c;
+    try {
+      c = await api.jellyfinCode();
+    } catch (err) {
+      if (!alive || gen !== myGen) return;
+      connect.disabled = false;
+      fill(codeArea, errorBox(err, startCode));
+      return;
+    } finally {
+      requesting = false;
+    }
+    if (!alive || gen !== myGen) return;
+    waiting = true;
+    fill(codeArea,
+      h('p', { class: 'pin__wait' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), t('setup.jf.waiting')),
+      h('p', { class: 'help' }, t('setup.jf.code'), h('code', { text: c.code })),
+      h('p', { class: 'help' }, t('setup.jf.enter'),
+        c.approve_url ? [' ', h('a', { href: c.approve_url, target: '_blank', rel: 'noopener', text: t('setup.jf.open') }), '.'] : null),
+      h('button', { class: 'linkbtn', type: 'button', onclick: cancel }, t('setup.jf.cancel')));
+    const deadline = c.expires_at * 1000;
+
+    const check = async () => {
+      try {
+        const r = await api.jellyfinCodeCheck(c.id);
+        if (!alive || gen !== myGen) return;
+        if (r.authorized) {
+          stopPolling();
+          fill(codeArea);
+          connect.disabled = false;
+          toast(t('setup.jf.connected'));
+          refreshStatus();
+          return;
+        }
+      } catch (err) {
+        if (!alive || gen !== myGen) return;
+        if (err.status && err.status < 500) {
+          stopPolling();
+          connect.disabled = false;
+          fill(codeArea, errorBox(err, startCode));
+          return;
+        }
+      }
+      if (Date.now() > deadline) {
+        stopPolling();
+        connect.disabled = false;
+        fill(codeArea, h('p', { class: 'help', role: 'alert', text: t('setup.jf.timeout') }));
+        return;
+      }
+      poll = setTimeout(check, PIN_INTERVAL);
+    };
+    poll = setTimeout(check, PIN_INTERVAL);
+  }
+
+  function cancel() {
+    stopPolling();
+    connect.disabled = false;
+    fill(codeArea);
+  }
+
+  async function disconnect() {
+    if (!confirm(t('setup.jf.confirmOut'))) return;
+    try {
+      await api.jellyfinLogout();
+      toast(t('setup.jf.disconnected'));
+      refreshStatus();
+    } catch (err) { toast(err.detail); }
+  }
 
   async function syncNow(e) {
     e.currentTarget.disabled = true;
@@ -345,6 +428,7 @@ function jellyfinStep() {
     el: s.el,
     update(st) {
       const j = st.jellyfin || {};
+      if (j.connected || !j.quick_connect) { stopPolling(); fill(codeArea); }
       s.setDone(Boolean(j.connected), j.connected ? t('setup.connected') : j.configured ? t('setup.notConnected') : t('setup.needed'));
       fill(body,
         j.connected
@@ -353,12 +437,19 @@ function jellyfinStep() {
             t('setup.jf.summary', { films: t('count.films', { n: j.movies, num: num(j.movies) }), ago: ago(j.last_sync) }))
           : null,
         j.problem ? h('div', { class: 'note note--error', role: 'alert' }, icon('alert'), h('span', { text: errorText({ code: j.problem_code, params: j.problem_params, detail: j.problem }) })) : null,
-        j.configured
+        j.quick_connect && !j.connected ? connect : null,
+        j.quick_connect && j.connected
+          ? [st.sync?.running ? null : h('button', { class: 'btn btn--ghost', type: 'button', onclick: syncNow }, t('setup.sync.now')),
+            h('button', { class: 'linkbtn', type: 'button', onclick: disconnect }, t('setup.jf.disconnect'))]
+          : null,
+        j.quick_connect ? null
+          : j.configured
           ? (st.sync?.running ? null : h('button', { class: 'btn btn--ghost', type: 'button', onclick: syncNow }, t('setup.sync.now')))
-          : h('p', { class: 'help' }, t('setup.jf.set'), h('code', { text: 'MOVIENIGHT_JELLYFIN_URL' }), ', ',
-            h('code', { text: 'MOVIENIGHT_JELLYFIN_USER' }), t('setup.jf.and'), h('code', { text: 'MOVIENIGHT_JELLYFIN_PASSWORD' }),
+          : h('p', { class: 'help' }, t('setup.jf.set'), h('code', { text: 'MOVIENIGHT_JELLYFIN_URL' }),
             t('setup.jf.restart')));
+      connect.disabled = waiting || requesting;
     },
+    destroy() { alive = false; stopPolling(); },
   };
 }
 
