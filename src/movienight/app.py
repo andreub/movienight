@@ -129,13 +129,27 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
     for noisy in ("httpx", "httpcore"):          # request URLs may contain credentials
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
+    owner_cache: dict = {"at": 0.0, "value": ""}
+
+    def _invalidate_owner() -> None:
+        owner_cache["at"] = 0.0
+
     def _jellyfin_owner() -> str:
-        """The library's Jellyfin account (user id), or "" while unclaimed (or claimed for another URL/login)."""
+        """The library's Jellyfin account (user id), or "" while unclaimed (or claimed for another login or
+        another server). Cached for 2 s: it is asked on every request."""
+        now = time.monotonic()
+        if owner_cache["at"] and now - owner_cache["at"] < 2.0:
+            return owner_cache["value"]
         with db.session(cfg.db_path) as c:
-            return app.state.sync.library_account(c)
+            owner_cache["value"] = app.state.sync.library_account(c)
+        owner_cache["at"] = now
+        return owner_cache["value"]
 
     async def _login_adopt(user: dict) -> bool:
-        return await app.state.sync.adopt_jellyfin_token(user) == "adopted"
+        try:
+            return await app.state.sync.adopt_jellyfin_token(user) == "adopted"
+        finally:
+            _invalidate_owner()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -669,6 +683,7 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
                     # no user and password: Settings connects/disconnects the library with Quick Connect
                     "quick_connect": cfg.jellyfin_configured and not cfg.jellyfin_has_password,
                     "connected": bool(cfg.jellyfin_configured and jf and jf["access_token"] and jf["reachable"]),
+                    "has_token": bool(cfg.jellyfin_configured and jf and jf["access_token"]),
                     "account": db.get_meta(c, "jellyfin_account") or None,
                     "movies": movies, "last_sync": db.get_meta(c, "jellyfin_last_sync"),
                     "seen_pushed": pushed, "problem": problem,
@@ -763,6 +778,15 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
             if not item or item["expires"] <= time.time():
                 jf_codes.pop(handle, None)
                 raise Problem(404, "jellyfin.codeExpired", "This code expired. Get a new one.")
+            if item.get("busy"):                 # a check of this code is still running
+                return {"authorized": False}
+            item["busy"] = True
+            try:
+                return await _jellyfin_code_check(handle, item)
+            finally:
+                item["busy"] = False
+
+        async def _jellyfin_code_check(handle: str, item: dict) -> dict:
             base, http = cfg.jellyfin_url, app.state.http
             # As the login's poll: a passing failure keeps the code pending, a definite answer ends it.
             try:
@@ -802,7 +826,11 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
             try:                       # whatever happens, a token that is not the library's is signed out
                 try:
                     # with the Jellyfin login the library's account is also the app's owner: only it may connect again
-                    result = await sync_mgr().adopt_jellyfin_token(user, any_account="jellyfin" not in cfg.login_methods)
+                    try:
+                        result = await sync_mgr().adopt_jellyfin_token(
+                            user, any_account="jellyfin" not in cfg.login_methods)
+                    finally:
+                        _invalidate_owner()
                 except httpx.HTTPError as e:
                     raise Problem(502, "jellyfin.unreachable", f"Jellyfin server not reachable ({safe_error(e)})",
                                   error=safe_error(e)) from None
@@ -833,7 +861,7 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
                     row = c.execute("SELECT base_url, access_token FROM media_servers WHERE id LIKE 'jf:%'"
                                     " ORDER BY id LIMIT 1").fetchone()
                     cid = db.client_id(c)
-                    owner = sync.library_account(c)
+                    owner = sync.library_account(c) or db.get_meta(c, "jellyfin_user_id") or ""
                 if "jellyfin" in cfg.login_methods and owner:
                     session = getattr(request.state, "session", None)
                     who = session.sub.partition(":")[2] if session and session.sub.startswith("jellyfin:") else ""
@@ -852,6 +880,7 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
                 f.unlink(missing_ok=True)
             sync.jellyfin_problem = sync.jellyfin_problem_code = None
             engine().invalidate()
+            _invalidate_owner()
             return {"ok": True}
 
     # ---- sync / import

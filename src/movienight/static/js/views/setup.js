@@ -326,6 +326,10 @@ function plexStep() {
 
 // ---- 2. Jellyfin (read-only: the connection comes from server variables, not from a form) ----
 
+// Errors of the Jellyfin code check that end the wait (the 5xx ones among them), instead of being retried.
+const DEFINITE_JF_ERRORS = new Set(['jellyfin.noAnswer', 'jellyfin.unreachable', 'jellyfin.notConfirmed',
+  'jellyfin.quickConnectOff', 'jellyfin.otherAccount']);
+
 function jellyfinStep() {
   const s = step(2, 'Jellyfin', t('setup.jf.desc'));
   const body = h('div');
@@ -381,7 +385,7 @@ function jellyfinStep() {
         }
       } catch (err) {
         if (!alive || gen !== myGen) return;
-        if (err.status && err.status < 500) {
+        if ((err.status && err.status < 500) || DEFINITE_JF_ERRORS.has(err.code)) {
           stopPolling();
           connect.disabled = false;
           fill(codeArea, errorBox(err, startCode));
@@ -428,7 +432,7 @@ function jellyfinStep() {
     el: s.el,
     update(st) {
       const j = st.jellyfin || {};
-      if (j.connected || !j.quick_connect) { stopPolling(); fill(codeArea); }
+      if (j.has_token || !j.quick_connect) { stopPolling(); fill(codeArea); }
       s.setDone(Boolean(j.connected), j.connected ? t('setup.connected') : j.configured ? t('setup.notConnected') : t('setup.needed'));
       fill(body,
         j.connected
@@ -437,8 +441,8 @@ function jellyfinStep() {
             t('setup.jf.summary', { films: t('count.films', { n: j.movies, num: num(j.movies) }), ago: ago(j.last_sync) }))
           : null,
         j.problem ? h('div', { class: 'note note--error', role: 'alert' }, icon('alert'), h('span', { text: errorText({ code: j.problem_code, params: j.problem_params, detail: j.problem }) })) : null,
-        j.quick_connect && !j.connected ? connect : null,
-        j.quick_connect && j.connected
+        j.quick_connect && !j.has_token ? connect : null,
+        j.quick_connect && j.has_token
           ? [st.sync?.running ? null : h('button', { class: 'btn btn--ghost', type: 'button', onclick: syncNow }, t('setup.sync.now')),
             h('button', { class: 'linkbtn', type: 'button', onclick: disconnect }, t('setup.jf.disconnect'))]
           : null,

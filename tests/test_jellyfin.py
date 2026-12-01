@@ -251,7 +251,7 @@ def test_full_sync(jf, caplog):
     assert s["sync"]["error"] is None, s["sync"]
     assert s["media_server"] == "jellyfin"
     j = s["jellyfin"]
-    assert j == {"configured": True, "connected": True, "quick_connect": False, "account": "Viewer", "movies": 5,
+    assert j == {"configured": True, "connected": True, "has_token": True, "quick_connect": False, "account": "Viewer", "movies": 5,
                  "last_sync": j["last_sync"], "seen_pushed": None, "problem": None,
                  "problem_code": None, "problem_params": {}} and j["last_sync"]
     assert s["plex"]["connected"] is False and s["plex"]["servers"] == [] and s["ready"]
