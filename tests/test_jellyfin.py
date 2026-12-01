@@ -298,7 +298,7 @@ def test_wrong_password_records_problem(tmp_path, caplog):
 
 def test_missing_variables(tmp_path):
     fake = FakeJellyfin()
-    cfg = jf_cfg(tmp_path, jellyfin_password="")
+    cfg = jf_cfg(tmp_path, jellyfin_user="", jellyfin_password="")    # and no Quick Connect login (login=none)
     with TestClient(create_app(cfg, transport=httpx.MockTransport(fake))) as c:
         s = c.get("/api/status").json()
         assert s["jellyfin"]["configured"] is False and "MOVIENIGHT_JELLYFIN_PASSWORD" in s["jellyfin"]["problem"]
@@ -509,7 +509,8 @@ def test_unknown_media_server(monkeypatch):
 
 
 def test_password_not_in_config_repr():
-    assert PASSWORD not in repr(Config(media_server="jellyfin", login="none", jellyfin_password=PASSWORD))
+    assert PASSWORD not in repr(Config(media_server="jellyfin", login="none", jellyfin_user="viewer",
+                                        jellyfin_password=PASSWORD))
 
 
 # --------------------------------------------------------------------------- migration 7

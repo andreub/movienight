@@ -1,4 +1,5 @@
-"""Jellyfin: sign in with a user name and password (or Quick Connect, for the app login), read the movie
+"""Jellyfin: sign in with a user name and password or with Quick Connect (the app login, whose token also
+reads the library when no password is configured), read the movie
 library, mark items played, fetch images, and start a movie on another Jellyfin client (remote control).
 Mirrors plex.py and returns the same normalised item dict. Tokens and passwords are never logged and never
 put in a URL (they travel in the Authorization header only).

@@ -28,7 +28,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 from . import auth, cast, chat, completion, db, i18n, jellyfin, letterboxd as lb, library, plex, queries, seenpush, seerr, servers, tags as lbtags, version
 from .config import Config
-from .sync import SyncManager, history_token, plex_token, tmdb_counts
+from .sync import JELLYFIN_SIGN_IN, JELLYFIN_UNSET, SyncManager, history_token, plex_token, tmdb_counts
 from .util import now_iso, safe_error
 
 log = logging.getLogger("movienight")
@@ -129,6 +129,14 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
     for noisy in ("httpx", "httpcore"):          # request URLs may contain credentials
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
+    def _jellyfin_owner() -> str:
+        """The library's Jellyfin account (user id), or "" while unclaimed (or claimed for another URL/login)."""
+        with db.session(cfg.db_path) as c:
+            return app.state.sync.library_account(c)
+
+    async def _login_adopt(user: dict) -> bool:
+        return await app.state.sync.adopt_jellyfin_token(user) == "adopted"
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         cfg.data_dir.mkdir(parents=True, exist_ok=True)
@@ -166,18 +174,26 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
             if "plex" in methods:
                 app.state.plex_login = auth.PlexLogin(cfg.public_url, http, cid, plex)
             if "jellyfin" in methods:
-                app.state.jellyfin_login = auth.JellyfinLogin(cfg.jellyfin_url, http, cfg.jellyfin_login_users, jellyfin,
-                                                         cfg.jellyfin_public_url)
+                # Without MOVIENIGHT_JELLYFIN_USER/PASSWORD the first Quick Connect sign-in owns the app (as with
+                # Plex) and its token reads the library; with no allow-list only that account gets in.
+                app.state.jellyfin_login = auth.JellyfinLogin(
+                    cfg.jellyfin_url, http, cfg.jellyfin_login_users, jellyfin, public_url=cfg.jellyfin_public_url,
+                    owner=_jellyfin_owner, adopt=_login_adopt)
         try:
             with db.session(cfg.db_path) as conn:
                 lb.import_dir(conn, cfg.letterboxd_dir)
         except Exception as e:  # noqa: BLE001
             log.warning("Letterboxd folder import failed: %s", safe_error(e))
         task = asyncio.create_task(sync.scheduler())
+        app.state.jellyfin_refresh = None
+        if cfg.media_server == "jellyfin" and cfg.jellyfin_configured:
+            app.state.jellyfin_refresh = asyncio.create_task(sync.refresh_jellyfin_server())
         try:
             yield
         finally:
             task.cancel()
+            if app.state.jellyfin_refresh:
+                app.state.jellyfin_refresh.cancel()
             sync.cancel_history()
             await asyncio.to_thread(cast.close_all)
             if sync._task:
@@ -645,9 +661,9 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
                 problem = sync_mgr().jellyfin_problem
                 code, code_params = sync_mgr().jellyfin_problem_code or (None, {})
                 if not cfg.jellyfin_configured:
-                    problem = ("Jellyfin is selected but MOVIENIGHT_JELLYFIN_URL, MOVIENIGHT_JELLYFIN_USER"
-                               " or MOVIENIGHT_JELLYFIN_PASSWORD is not set")
-                    code, code_params = "jellyfin.unset", {}
+                    problem, code, code_params = JELLYFIN_UNSET, "jellyfin.unset", {}
+                elif not problem and not cfg.jellyfin_has_password and not (jf and jf["access_token"]):
+                    problem, code, code_params = JELLYFIN_SIGN_IN, "jellyfin.signIn", {}
                 res["jellyfin"] = {
                     "configured": cfg.jellyfin_configured,
                     "connected": bool(cfg.jellyfin_configured and jf and jf["access_token"] and jf["reachable"]),
