@@ -151,6 +151,16 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
         finally:
             _invalidate_owner()
 
+    async def _seerr_at_sign_in(subject: str, secret: str) -> None:
+        try:
+            await app.state.seerr.sign_in_jellyfin(subject, secret)
+        except seerr.SeerrError as e:                        # best effort: the sign-in itself goes on
+            log.info("Seerr not connected at sign-in: %s", e)
+        except Exception as e:  # noqa: BLE001 - Seerr must never block the sign-in
+            log.warning("Seerr not connected at sign-in: %s", type(e).__name__)
+        else:
+            log.info("Seerr connected at sign-in")
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         cfg.data_dir.mkdir(parents=True, exist_ok=True)
@@ -192,7 +202,8 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
                 # Plex) and its token reads the library; with no allow-list only that account gets in.
                 app.state.jellyfin_login = auth.JellyfinLogin(
                     cfg.jellyfin_url, http, cfg.jellyfin_login_users, jellyfin, public_url=cfg.jellyfin_public_url,
-                    owner=_jellyfin_owner, adopt=_login_adopt)
+                    owner=_jellyfin_owner, adopt=_login_adopt,
+                    signed_in=_seerr_at_sign_in if app.state.seerr else None)
         try:
             with db.session(cfg.db_path) as conn:
                 lb.import_dir(conn, cfg.letterboxd_dir)
@@ -1235,7 +1246,9 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
             return {"enabled": False, "connected": False, "expired": False, "name": None}
         return app.state.seerr.status(_seerr_user(request))
 
-    if cfg.seerr_configured:
+    # Connecting by hand: with Plex a PIN approved at app.plex.tv, with Jellyfin a Quick Connect code that Seerr
+    # starts. (With the Jellyfin login the sign-in's own code also connects it: _seerr_at_sign_in.)
+    if cfg.seerr_configured and cfg.media_server == "plex":
         @app.post("/api/seerr/connect")
         async def seerr_connect(request: Request):
             """Starts connecting this user's Seerr account: {"url": the app.plex.tv page to approve it on}."""
@@ -1263,6 +1276,30 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
                 return RedirectResponse("/?seerr=failed", status_code=303)
             return RedirectResponse("/?seerr=connected", status_code=303)
 
+    if cfg.seerr_configured and cfg.media_server == "jellyfin":
+        @app.post("/api/seerr/connect")
+        async def seerr_connect_jellyfin(request: Request):
+            """Starts connecting this user's Seerr account: {"id", "code": to enter in a Jellyfin app, "url": where
+            to do it (null when unknown)}. The secret stays on the server."""
+            try:
+                handle, code = await app.state.seerr.start_jellyfin(_seerr_user(request))
+            except seerr.SeerrError as e:
+                raise _seerr_failed(e) from None
+            return JSONResponse({"id": handle, "code": code,
+                                 "url": auth.quick_connect_url(cfg.jellyfin_url, cfg.jellyfin_public_url)},
+                                headers={"Cache-Control": "no-store"})
+
+        @app.get("/api/seerr/connect/{handle}")
+        async def seerr_connect_poll(request: Request, handle: Annotated[str, PathParam(max_length=64)]):
+            """{"status": "pending"} until the code is approved, then {"status": "connected", "name"}."""
+            try:
+                name = await app.state.seerr.poll_jellyfin(_seerr_user(request), handle)
+            except seerr.SeerrError as e:
+                raise _seerr_failed(e) from None
+            body = {"status": "pending"} if name is None else {"status": "connected", "name": name}
+            return JSONResponse(body, headers={"Cache-Control": "no-store"})
+
+    if cfg.seerr_configured:
         @app.delete("/api/seerr/session")
         async def seerr_disconnect(request: Request):
             """Disconnects this user's Seerr account (and ends the session on Seerr, best effort)."""

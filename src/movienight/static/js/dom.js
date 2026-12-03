@@ -195,10 +195,18 @@ export function quoted(m, max = 40) {
   return t('quote', { s: s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s });
 }
 
-// `extra(remove)` may return a node (e.g. quick buttons); the toast then wraps onto two rows.
-export function toast(message, { action = null, timeout = 6000, extra = null } = {}) {
+// `extra(remove)` may return a node (e.g. quick buttons); the toast then wraps onto two rows. `onClose` runs once,
+// whichever way the toast goes (its X, the action, the timeout, `remove`).
+export function toast(message, { action = null, timeout = 6000, extra = null, onClose = null } = {}) {
   const host = document.querySelector('dialog[open] .toasts') || document.querySelector('body > .toasts');
-  const remove = () => { el.classList.add('is-leaving'); setTimeout(() => el.remove(), 200); };
+  let closed = false;
+  const remove = () => {
+    if (closed) return;
+    closed = true;
+    el.classList.add('is-leaving');
+    setTimeout(() => el.remove(), 200);
+    onClose?.();
+  };
   const text = h('span', { class: 'toast__text', text: message });
   const actionBtn = action ? h('button', { class: 'toast__action', type: 'button', onclick: () => { remove(); action.run(); } }, action.label) : null;
   const close = h('button', { class: 'toast__close', type: 'button', 'aria-label': t('toast.dismiss'), onclick: remove }, icon('close'));

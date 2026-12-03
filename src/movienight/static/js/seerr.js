@@ -1,11 +1,11 @@
 // Seerr (Overseerr / Jellyseerr) requests for films missing from the library, as each user's own Seerr account.
 // The server must have it set up (status.features.seerr); then each user connects their account once, through
-// Plex (Setup → Seerr). Statuses and the Request button only show to a connected user; otherwise every helper
-// here is a no-op and nothing shows.
+// Plex (Setup → Seerr) or, with Jellyfin, a Quick Connect code (also done at sign-in). Statuses and the Request button only show
+// to a connected user; otherwise every helper here is a no-op and nothing shows.
 // States: none (can be requested), requested (pending or approved in Seerr), available (Seerr has it; the
 // library shows it after the next sync).
 import { api } from './api.js';
-import { getStatus } from './status.js';
+import { getStatus, serverName } from './status.js';
 import { h, icon, toast, quoted } from './dom.js';
 import { t } from './i18n.js';
 
@@ -43,13 +43,61 @@ function expired() {
   if (account) setAccount({ ...account, connected: false, expired: true });
 }
 
+// One Jellyfin attempt at a time: its poll timer and the toast that shows the code.
+let attempt = null;
+let starting = false;
+const TRANSIENT = new Set(['seerr.timeout', 'seerr.unreachable', 'seerr.error']);
+
+function endAttempt() {
+  const a = attempt;
+  if (!a) return;
+  attempt = null; // first, so the toast's onClose finds nothing left to do
+  clearTimeout(a.timer);
+  a.remove?.();
+}
+
 export async function connectSeerr() {
+  if (starting) return;
+  starting = true;
+  endAttempt();
+  let r;
   try {
-    const { url } = await api.seerrConnect();
-    location.assign(url); // app.plex.tv, which sends the browser back to /api/seerr/callback
+    r = await api.seerrConnect();
   } catch (err) {
-    toast(err.detail || t('seerr.plexError'));
+    toast(err.detail || t(serverName() === 'Jellyfin' ? 'seerr.connectFailed' : 'seerr.plexError'));
+    return;
+  } finally {
+    starting = false;
   }
+  if (!r.code) { location.assign(r.url); return; } // Plex: app.plex.tv, which sends the browser back to /api/seerr/callback
+  // Jellyfin: the user enters the code in a Jellyfin app while we poll.
+  endAttempt();
+  const mine = { timer: 0, remove: null };
+  attempt = mine;
+  const extra = (remove) => {
+    mine.remove = remove;
+    return r.url ? h('a', { class: 'toast__action', href: r.url, target: '_blank', rel: 'noopener', text: t('seerr.qc.open') }) : null;
+  };
+  // Closing the toast by hand ends the attempt.
+  const onClose = () => { if (attempt === mine) { clearTimeout(mine.timer); attempt = null; } };
+  toast(t('seerr.qc.enter', { code: r.code }), { timeout: 0, extra, onClose });
+  const poll = async () => {
+    try {
+      const p = await api.seerrConnectPoll(r.id);
+      if (attempt !== mine) return;
+      if (p.status === 'pending') { mine.timer = setTimeout(poll, 2000); return; }
+      endAttempt();
+      cache.clear();
+      await loadSeerrAccount({ force: true });
+      toast(p.name ? t('seerr.connectedAs', { name: p.name }) : t('seerr.connected'), { timeout: 4000 });
+    } catch (err) {
+      if (attempt !== mine) return;
+      if (err.status === 0 || TRANSIENT.has(err.code)) { mine.timer = setTimeout(poll, 2000); return; } // keep waiting
+      endAttempt();
+      toast(err.detail || t('seerr.connectFailed'));
+    }
+  };
+  mine.timer = setTimeout(poll, 2000);
 }
 
 async function disconnectSeerr() {
