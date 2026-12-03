@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -14,7 +14,8 @@ def test_easter(y, d):
 @pytest.mark.parametrize("d,sid", [
     (date(2026, 12, 3), "christmas"), (date(2027, 1, 5), "christmas"), (date(2027, 1, 10), "winter"),
     (date(2027, 3, 15), "fathers-day"), (date(2027, 3, 25), "holy-week"), (date(2026, 11, 1), "halloween"),
-    (date(2026, 11, 24), "thanksgiving"), (date(2026, 9, 20), "halloween"), (date(2026, 5, 2), "mothers-day"),
+    (date(2026, 11, 24), "thanksgiving"), (date(2026, 9, 20), "autumn"), (date(2027, 5, 20), "spring"),
+    (date(2026, 11, 10), "mystery-evenings"), (date(2026, 4, 10), "spring"), (date(2026, 5, 2), "mothers-day"),
 ])
 def test_current_season(d, sid):
     assert current_season(d)["id"] == sid
@@ -51,3 +52,11 @@ def test_oscars_vote_bounds():
     assert queries.mood_matches(oscars, c(vote_average=8.1, vote_count=5000))
     assert not queries.mood_matches(oscars, c(vote_average=8.1, vote_count=100))
     assert not queries.mood_matches(oscars, c(vote_count=5000))
+
+
+def test_every_day_has_an_active_season():
+    for y in (2026, 2027, 2028):
+        d = date(y, 1, 1)
+        while d.year == y:
+            assert any(queries.season_window(s, d) for s in queries.SEASONS), d
+            d += timedelta(1)
