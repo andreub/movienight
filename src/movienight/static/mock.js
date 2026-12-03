@@ -118,6 +118,7 @@ const FILMS = [
 ];
 
 const MOODS = [
+  { id: 'christmas', label: 'Christmas', emoji: '🎄', description: 'Christmas and holiday films', test: (m) => hasAny(m, ['Family', 'Comedy']) },
   { id: 'light', label: 'Something light', emoji: '🍿', description: 'Comedy, romance, feel-good', test: (m) => hasAny(m, ['Comedy', 'Family', 'Animation']) },
   { id: 'tense', label: 'Edge of the seat', emoji: '😬', description: 'Thrillers and crime', test: (m) => hasAny(m, ['Thriller', 'Crime']) },
   { id: 'scary', label: 'Scare me', emoji: '👻', description: 'Horror', test: (m) => hasAny(m, ['Horror']) },

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 import random
-from datetime import date, timezone
+from datetime import date, timedelta, timezone
 from dataclasses import dataclass, field
 
 from .recommender import Cand
@@ -26,7 +26,7 @@ def recent_cutoff() -> date:
     return date(y, mo, min(t.day, last))
 
 
-# Moods are data: every key is optional. A film matches when
+# Moods are data (SEASONS below are moods too, with a `window`): every key is optional. A film matches when
 #   (it has one of `genres` OR one of `keywords` OR contains all genres of one `genre_sets` entry)
 #   AND none of `not_genres` AND runtime/year bounds hold.
 MOODS: list[dict] = [
@@ -54,11 +54,122 @@ MOODS: list[dict] = [
     {"id": "just-arrived", "label": "Just arrived", "emoji": "🆕",
      "description": "Added to your library in the last 30 days", "added_within_days": 30},
 ]
-MOOD_BY_ID = {m["id"]: m for m in MOODS}
+
+
+def easter(year: int) -> date:  # anonymous Gregorian algorithm (Meeus/Jones/Butcher)
+    a, b, c = year % 19, year // 100, year % 100
+    d, e = b // 4, b % 4
+    g = (b - (b + 8) // 25 + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    month, day = divmod(h + l - 7 * m + 114, 31)
+    return date(year, month, day + 1)
+
+
+def _fixed(m1: int, d1: int, m2: int, d2: int):
+    def window(year: int) -> tuple[date, date]:
+        return date(year, m1, d1), date(year + 1 if (m2, d2) < (m1, d1) else year, m2, d2)
+    return window
+
+
+def _easter_rel(a: int, b: int):
+    def window(year: int) -> tuple[date, date]:
+        e = easter(year)
+        return e + timedelta(a), e + timedelta(b)
+    return window
+
+
+def _mothers_day(year: int) -> tuple[date, date]:  # Spain: first Sunday of May
+    d = date(year, 5, 1)
+    s = d + timedelta((6 - d.weekday()) % 7)
+    return s - timedelta(6), s
+
+
+def _thanksgiving(year: int) -> tuple[date, date]:  # 4th Thursday of November
+    d = date(year, 11, 1)
+    t = d + timedelta((3 - d.weekday()) % 7 + 21)
+    return date(year, 11, 20), t
+
+
+# Seasonal moods: same shape as MOODS plus `window` (year -> (start, end), inclusive).
+# The API lists only the one for the current or next upcoming season (current_season).
+SEASONS: list[dict] = [
+    {"id": "christmas", "label": "Christmas", "emoji": "🎄", "description": "Christmas and holiday films",
+     "window": _fixed(12, 1, 1, 6),
+     "keywords": ["christmas", "santa claus", "christmas eve", "christmas tree", "christmas party", "elves",
+                  "reindeer", "new year's eve", "saving christmas", "christmas miracle", "christmas present",
+                  "christmas parade"]},
+    {"id": "winter", "label": "Winter", "emoji": "❄️", "description": "Snowbound stories and cold places",
+     "window": _fixed(1, 7, 1, 31),
+     "keywords": ["snow", "winter", "skiing", "blizzard", "cabin", "arctic", "antarctica"]},
+    {"id": "valentines", "label": "Valentine's Day", "emoji": "💘", "description": "Love stories for two",
+     "window": _fixed(2, 1, 2, 14),
+     "keywords": ["valentine's day", "love at first sight"],
+     "genre_sets": [["Romance", "Comedy"], ["Romance", "Drama"]], "not_genres": ["Horror", "War"]},
+    {"id": "carnival", "label": "Carnival", "emoji": "🎭", "description": "Masks, costumes and parties",
+     "window": _easter_rel(-52, -46),
+     "keywords": ["carnival", "mask"]},
+    {"id": "oscars", "label": "Awards season", "emoji": "🏆", "description": "Acclaimed, award-calibre films",
+     "window": _fixed(2, 20, 3, 15),
+     "min_vote_average": 7.8, "min_vote_count": 2000},
+    {"id": "fathers-day", "label": "Father's Day", "emoji": "👨‍👦", "description": "Fathers and their kids",
+     "window": _fixed(3, 12, 3, 19),
+     "keywords": ["father son relationship", "father daughter relationship", "single father", "father"]},
+    {"id": "holy-week", "label": "Holy Week", "emoji": "✝️",
+     "description": "Biblical epics and sword-and-sandal classics", "window": _easter_rel(-7, 1),
+     "keywords": ["bible", "christianity", "ancient rome", "sword and sandal", "roman empire", "peplum"]},
+    {"id": "sant-jordi", "label": "Book Day", "emoji": "📚", "description": "Great book adaptations",
+     "window": _fixed(4, 16, 4, 23),
+     "keywords": ["based on novel or book", "based on short story", "based on play or musical"]},
+    {"id": "may-the-4th", "label": "May the 4th", "emoji": "🌌", "description": "Star Wars and space operas",
+     "window": _fixed(4, 27, 5, 4),
+     "keywords": ["space opera", "galaxy", "spaceship"],
+     "genre_sets": [["Science Fiction", "Adventure"]]},
+    {"id": "mothers-day", "label": "Mother's Day", "emoji": "👩‍👧", "description": "Mothers and their kids",
+     "window": _mothers_day,
+     "keywords": ["mother daughter relationship", "mother son relationship", "single mother", "motherhood", "mother"]},
+    {"id": "pride", "label": "Pride", "emoji": "🏳️‍🌈", "description": "LGBTQ+ stories",
+     "window": _fixed(6, 1, 6, 30),
+     "keywords": ["lgbt", "gay theme", "lesbian", "transgender", "lgbt teen", "queer"]},
+    {"id": "summer", "label": "Summer", "emoji": "☀️", "description": "Holidays, beaches and road trips",
+     "window": _fixed(7, 1, 8, 31),
+     "keywords": ["summer", "summer vacation", "summer camp", "beach", "road trip", "shark", "vacation"]},
+    {"id": "back-to-school", "label": "Back to school", "emoji": "🎒",
+     "description": "Schools, teachers and growing up", "window": _fixed(9, 1, 9, 15),
+     "keywords": ["high school", "school", "teacher", "college", "coming of age", "student"]},
+    {"id": "halloween", "label": "Halloween", "emoji": "🎃", "description": "Witches, ghosts and trick-or-treat",
+     "window": _fixed(10, 1, 11, 2),
+     "keywords": ["halloween", "witch", "pumpkin", "ghost", "vampire", "day of the dead",
+                  "werewolf", "zombie"]},
+    {"id": "thanksgiving", "label": "Thanksgiving", "emoji": "🦃", "description": "Family gatherings around the table",
+     "window": _thanksgiving,
+     "keywords": ["family reunion", "dysfunctional family", "family dinner"]},
+]
+MOOD_BY_ID = {m["id"]: m for m in MOODS + SEASONS}
+
+
+def season_window(s: dict, d: date) -> tuple[date, date] | None:
+    for y in (d.year - 1, d.year, d.year + 1):
+        start, end = s["window"](y)
+        if start <= d <= end:
+            return start, end
+    return None
+
+
+def current_season(d: date | None = None) -> dict:
+    d = d or today()
+    active = [(w[1] - w[0], i) for i, s in enumerate(SEASONS) if (w := season_window(s, d))]
+    if active:
+        return SEASONS[min(active)[1]]
+    upcoming = [(s["window"](y)[0], i) for i, s in enumerate(SEASONS) for y in (d.year, d.year + 1)
+                if s["window"](y)[0] > d]
+    return SEASONS[min(upcoming)[1]]
 
 
 def moods_public() -> list[dict]:
-    return [{k: m[k] for k in ("id", "label", "emoji", "description")} for m in MOODS]
+    return [{k: m[k] for k in ("id", "label", "emoji", "description")} for m in [current_season(), *MOODS]]
 
 
 def _release_date(c: Cand) -> date | None:
@@ -89,6 +200,10 @@ def mood_matches(mood: dict, c: Cand) -> bool:
     if "max_year" in mood and not (year and year <= mood["max_year"]):
         return False
     if "min_year" in mood and not (year and year >= mood["min_year"]):
+        return False
+    if "min_vote_average" in mood and not (c.meta.get("vote_average") and c.meta["vote_average"] >= mood["min_vote_average"]):
+        return False
+    if "min_vote_count" in mood and not (c.meta.get("vote_count") and c.meta["vote_count"] >= mood["min_vote_count"]):
         return False
     if "added_within_days" in mood:
         if not c.added_at:

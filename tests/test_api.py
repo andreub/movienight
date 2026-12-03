@@ -19,6 +19,15 @@ def test_health_status_moods(client):
     assert client.get("/api/recommendations", params={"mood": "recent"}).status_code == 200   # legacy -> era
 
 
+def test_moods_list_one_current_season(client, monkeypatch):
+    from datetime import date
+    from movienight import queries
+    monkeypatch.setattr(queries, "today", lambda: date(2026, 12, 3))
+    ids = [m["id"] for m in client.get("/api/moods").json()]
+    assert ids[0] == "christmas" and len([i for i in ids if i in {s["id"] for s in queries.SEASONS}]) == 1
+    assert client.get("/api/recommendations", params={"mood": "halloween"}).status_code == 200
+
+
 def test_eras_and_era_param(client):
     eras = client.get("/api/eras").json()
     ids = [e["id"] for e in eras]

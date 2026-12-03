@@ -39,7 +39,7 @@ def test_saga_reason_moods_eras_genres_and_tools_have_entries():
     r = completion.saga_reason({"name": "Alpha", "seen": 1, "total": 4})
     assert r["key"] == "saga.next" and r["text"] == "Next in Alpha · 1 of 4 seen"
     assert placeholders(EN["reason.saga.next"]) == set(r["params"])
-    for m in queries.MOODS:
+    for m in queries.MOODS + queries.SEASONS:
         assert EN[f"mood.{m['id']}.label"] == m["label"] and EN[f"mood.{m['id']}.description"] == m["description"]
     assert {"era.recent", "era.classic", "era.decade"} <= set(EN)
     for name in tmdb.GENRES.values():
