@@ -31,6 +31,7 @@ from .util import now_iso
 log = logging.getLogger("movienight.seerr")
 PLEX_BASE = "https://plex.tv"   # overridable (tests)
 TIMEOUT = httpx.Timeout(8.0, connect=3.0)
+_TRANSIENT = frozenset({"seerr.timeout", "seerr.unreachable", "seerr.error"})   # the JS keeps polling on these
 PIN_SECONDS = 600.0             # a connect attempt must come back within this long
 CACHE_SECONDS = 3600.0          # a user's statuses
 PAGE_SIZE = 100
@@ -212,6 +213,8 @@ class Accounts:
         if r.status_code == 403:
             raise SeerrError("Your Jellyfin user is not in Seerr yet. Ask the Seerr admin to import it.", 403,
                              "seerr.notImported")
+        if r.status_code >= 500:
+            raise SeerrError(f"Seerr answered with an error ({r.status_code})", 502, "seerr.error", http=r.status_code)
         if r.status_code >= 400:
             raise SeerrError(f"Seerr refused the Jellyfin sign-in ({r.status_code})", 502, "seerr.refused",
                              http=r.status_code)
@@ -222,6 +225,8 @@ class Accounts:
         here; the user enters the code in a Jellyfin app and `poll_jellyfin` finishes the connect."""
         self._prune()
         r = await self._seerr("POST", "/auth/jellyfin/quickconnect/initiate")
+        if r.status_code >= 500:
+            raise SeerrError(f"Seerr answered with an error ({r.status_code})", 502, "seerr.error", http=r.status_code)
         if r.status_code >= 400:
             raise SeerrError("Seerr could not start Quick Connect. Is Seerr set up with Jellyfin, with Quick Connect"
                              " on?", 502, "seerr.quickConnectOff")
@@ -259,7 +264,13 @@ class Accounts:
             return None
         if self.qc.pop(handle, None) is None:           # another poll claimed it meanwhile: it signs in, not us
             return None
-        return await self.sign_in_jellyfin(user, secret)
+        try:
+            return await self.sign_in_jellyfin(user, secret)
+        except SeerrError as e:
+            # The JS keeps polling on these codes (TRANSIENT in static/js/seerr.js): keep the attempt for the retry.
+            if e.code in _TRANSIENT and not any(u == user for u, _, _ in self.qc.values()):
+                self.qc[handle] = (user, secret, created)
+            raise
 
     def _store(self, user: str, r: httpx.Response) -> str:
         """Keeps the session cookie of a successful Seerr sign-in for this user. Returns the Seerr name."""

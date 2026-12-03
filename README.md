@@ -346,7 +346,9 @@ exception is the canonical lists, which ship with the app.
   Reconnect Seerr* once Seerr stops accepting the session.
   - With Jellyfin, **Connect Seerr** shows a Quick Connect code that Seerr starts on its own Jellyfin: enter it in a
     Jellyfin app (Settings → Quick Connect) and the line turns to *<name> · Disconnect*. With the Jellyfin login the
-    sign-in's own code already connects Seerr (same secret, no second code; best effort, logged). Either way the
+    sign-in's own approved Quick Connect secret is also handed to Seerr (`POST /auth/jellyfin/quickconnect/authenticate`),
+    so the user is connected at sign-in without a second code. It is best effort (logged, at most 3 s) and Seerr must be
+    set up with the same Jellyfin server. Either way the
     Jellyfin user must be imported in Seerr (or *Enable New Jellyfin Sign-In* there). Works with any
     `MOVIENIGHT_LOGIN`; Connect also serves to reconnect.
     The *Open Jellyfin* link uses `MOVIENIGHT_JELLYFIN_PUBLIC_URL` / `MOVIENIGHT_JELLYFIN_URL`, assuming Seerr uses the

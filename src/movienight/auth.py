@@ -488,7 +488,7 @@ class JellyfinLogin:
                 except httpx.HTTPError as e:
                     log.warning("could not set up the Jellyfin library at sign-in: %s", type(e).__name__)
                     adopt_failed = True
-            # Runs inside the sign-in poll: a slow Seerr delays it by at most its client timeout (seerr.TIMEOUT).
+            # Runs inside the sign-in poll: a slow Seerr delays it by at most SEERR_AT_SIGN_IN_TIMEOUT (3 s, app.py).
             if self.signed_in and self.allows(user["user_id"], name):
                 await self.signed_in("jellyfin:" + user["user_id"], item["secret"])
         finally:

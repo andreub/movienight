@@ -33,6 +33,7 @@ from .util import now_iso, safe_error
 
 log = logging.getLogger("movienight")
 STATIC_DIR = Path(__file__).parent / "static"
+SEERR_AT_SIGN_IN_TIMEOUT = 3.0     # seconds the sign-in waits for Seerr at most
 _PKG_DIR = Path(__file__).parent
 _APP_VERSION: str | None = None
 
@@ -153,7 +154,9 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
 
     async def _seerr_at_sign_in(subject: str, secret: str) -> None:
         try:
-            await app.state.seerr.sign_in_jellyfin(subject, secret)
+            await asyncio.wait_for(app.state.seerr.sign_in_jellyfin(subject, secret), SEERR_AT_SIGN_IN_TIMEOUT)
+        except TimeoutError:
+            log.info("Seerr not connected at sign-in: no answer within %ss", SEERR_AT_SIGN_IN_TIMEOUT)
         except seerr.SeerrError as e:                        # best effort: the sign-in itself goes on
             log.info("Seerr not connected at sign-in: %s", e)
         except Exception as e:  # noqa: BLE001 - Seerr must never block the sign-in

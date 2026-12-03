@@ -200,7 +200,7 @@ def test_user_not_imported_in_seerr(sc, fake):
 
 
 def test_quick_connect_off_in_seerr(sc, fake):
-    fake.initiate_answer = (500, {"message": "Failed to initiate quick connect."})
+    fake.initiate_answer = (404, {"message": "Failed to initiate quick connect."})
     r = sc.post("/api/seerr/connect")
     assert r.status_code == 502 and r.json()["code"] == "seerr.quickConnectOff"
 
@@ -282,3 +282,94 @@ def test_the_secret_is_never_logged(sc, fake, caplog):
     fake.approved = True
     assert sc.get(f"/api/seerr/connect/{handle}").json()["status"] == "connected"
     assert caplog.records and all(SECRET not in r.getMessage() for r in caplog.records)
+
+
+# ---- transient failures keep the attempt; other failures end it
+
+def run_poll(sc, fn):
+    async def go():
+        return await fn(sc.app.state.seerr)
+    return sc.portal.call(go)
+
+
+@pytest.mark.parametrize("status", [500, 502])
+def test_poll_retries_after_a_server_error(sc, fake, status):
+    fake.approved = True
+    handle = start(sc)["id"]
+    fake.auth_answer, ok = (status, {"message": "boom"}, None), fake.auth_answer
+    r = sc.get(f"/api/seerr/connect/{handle}")
+    assert r.status_code == 502 and r.json()["code"] == "seerr.error"
+    fake.auth_answer = ok
+    assert sc.get(f"/api/seerr/connect/{handle}").json() == {"status": "connected", "name": "Viewer"}
+
+
+def test_poll_retries_after_a_timeout(sc, fake):
+    fake.approved = True
+    handle = start(sc)["id"]
+    calls = []
+
+    def slow(request):
+        if request.url.path.endswith("/authenticate") and not calls:
+            calls.append(1)
+            raise httpx.ReadTimeout("slow", request=request)
+        return fake(request)
+
+    sc.app.state.seerr.client._transport = httpx.MockTransport(slow)
+    r = sc.get(f"/api/seerr/connect/{handle}")
+    assert r.status_code == 504 and r.json()["code"] == "seerr.timeout"
+    assert sc.get(f"/api/seerr/connect/{handle}").json() == {"status": "connected", "name": "Viewer"}
+
+
+def test_poll_drops_the_attempt_when_not_imported(sc, fake):
+    fake.approved = True
+    handle = start(sc)["id"]
+    fake.auth_answer = (403, {"message": "Access denied."}, None)
+    assert sc.get(f"/api/seerr/connect/{handle}").json()["code"] == "seerr.notImported"
+    r = sc.get(f"/api/seerr/connect/{handle}")
+    assert r.status_code == 400 and r.json()["code"] == "seerr.badAttempt"
+
+
+def test_poll_does_not_revive_an_attempt_replaced_meanwhile(sc, fake):
+    fake.approved = True
+
+    async def run(accounts):
+        old, _ = await accounts.start_jellyfin("local")
+        send = accounts._seerr
+
+        async def failing(method, path, **kw):
+            if path.endswith("/authenticate"):
+                await accounts.start_jellyfin("local")          # the user began a new attempt meanwhile
+                return httpx.Response(500, json={})
+            return await send(method, path, **kw)
+
+        accounts._seerr = failing
+        with pytest.raises(seerr.SeerrError) as e:
+            await accounts.poll_jellyfin("local", old)
+        return e.value.code, old, dict(accounts.qc)
+
+    code, old, qc = run_poll(sc, run)
+    assert code == "seerr.error" and old not in qc and len(qc) == 1
+
+
+def test_start_with_seerr_failing_or_quick_connect_off(sc, fake):
+    fake.initiate_answer = (500, {"message": "x"})
+    r = sc.post("/api/seerr/connect")
+    assert r.status_code == 502 and r.json()["code"] == "seerr.error"
+    fake.initiate_answer = (404, {"message": "x"})
+    r = sc.post("/api/seerr/connect")
+    assert r.status_code == 502 and r.json()["code"] == "seerr.quickConnectOff"
+
+
+def test_slow_seerr_does_not_delay_the_sign_in(tmp_path, monkeypatch, fake):
+    import movienight.app as app_mod
+    monkeypatch.setattr(app_mod, "SEERR_AT_SIGN_IN_TIMEOUT", 0.05)
+
+    async def hang(request):
+        await asyncio.sleep(5)
+        return fake(request)
+
+    client, jf, _ = sign_in_app(tmp_path, monkeypatch, hang)
+    with client:
+        sign_in(client, jf)
+        assert client.get("/api/me").json()["auth"] is True
+        assert client.get("/api/seerr/status").json()["connected"] is False

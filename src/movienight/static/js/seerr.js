@@ -69,7 +69,8 @@ export async function connectSeerr() {
   } finally {
     starting = false;
   }
-  if (!r.code) { location.assign(r.url); return; } // Plex: app.plex.tv, which sends the browser back to /api/seerr/callback
+  if (!r.code && r.url) { location.assign(r.url); return; } // Plex: app.plex.tv, which sends the browser back to /api/seerr/callback
+  if (!r.code) { toast(t('seerr.connectFailed')); return; }
   // Jellyfin: the user enters the code in a Jellyfin app while we poll.
   endAttempt();
   const mine = { timer: 0, remove: null };
