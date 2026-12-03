@@ -5,6 +5,12 @@ for a PIN, the user approves it at app.plex.tv, and the Plex token that comes ba
 (`POST /auth/plex`). Only Seerr's session cookie (`connect.sid`) is kept, per user; the Plex token is never
 stored. Requests and statuses then go to Seerr with that cookie, so Seerr applies the user's own permissions.
 
+With Jellyfin the Quick Connect sign-in to MovieNight also signs the user in to Seerr with the same secret
+(`POST /auth/jellyfin/quickconnect/authenticate`), so no second code. Otherwise, or to reconnect, Setup shows a
+Quick Connect code that Seerr starts on its own Jellyfin. The Jellyfin user must exist in Seerr, and Seerr only
+stores the Jellyfin token it gets back; here too only the session cookie is kept, and the secret never leaves
+the server.
+
 Statuses: one paged read of `GET /media` (films only), cached per user for an hour. Cookie values are never
 logged.
 """
@@ -25,6 +31,7 @@ from .util import now_iso
 log = logging.getLogger("movienight.seerr")
 PLEX_BASE = "https://plex.tv"   # overridable (tests)
 TIMEOUT = httpx.Timeout(8.0, connect=3.0)
+_TRANSIENT = frozenset({"seerr.timeout", "seerr.unreachable", "seerr.error"})   # the JS keeps polling on these
 PIN_SECONDS = 600.0             # a connect attempt must come back within this long
 CACHE_SECONDS = 3600.0          # a user's statuses
 PAGE_SIZE = 100
@@ -107,6 +114,7 @@ class Accounts:
         self.ttl = ttl
         self.pin_ttl = pin_ttl
         self.pins: dict[int, tuple[str, str, float]] = {}          # pin id -> (user id, client id, created)
+        self.qc: dict[str, tuple[str, str, float]] = {}            # handle -> (user id, Quick Connect secret, created)
         self._cache: dict[str, tuple[dict[int, str], float]] = {}   # user id -> ({tmdb: state}, expires)
         self._locks: dict[str, asyncio.Lock] = {}
 
@@ -154,6 +162,8 @@ class Accounts:
         now = self.clock()
         for pid in [p for p, (_, _, at) in self.pins.items() if now - at > self.pin_ttl]:
             self.pins.pop(pid, None)
+        for handle in [h for h, (_, _, at) in self.qc.items() if now - at > self.pin_ttl]:
+            self.qc.pop(handle, None)
 
     async def start(self, user: str, origin: str) -> str:
         """A new Plex PIN for this user; returns the app.plex.tv URL that sends them back to the callback."""
@@ -193,6 +203,77 @@ class Accounts:
         del token
         if r.status_code >= 400:
             raise SeerrError(f"Seerr refused the Plex sign-in ({r.status_code})", 502, "seerr.refused", http=r.status_code)
+        return self._store(user, r)
+
+    async def sign_in_jellyfin(self, user: str, secret: str) -> str:
+        """Connects a user at their Jellyfin Quick Connect sign-in, with the same approved secret (Jellyfin keeps
+        an approved secret's answer until it expires). Returns the Seerr name. A 403 means the Jellyfin user is
+        not imported in Seerr. Raises SeerrError on any failure."""
+        r = await self._seerr("POST", "/auth/jellyfin/quickconnect/authenticate", json={"secret": secret})
+        if r.status_code == 403:
+            raise SeerrError("Your Jellyfin user is not in Seerr yet. Ask the Seerr admin to import it.", 403,
+                             "seerr.notImported")
+        if r.status_code >= 500:
+            raise SeerrError(f"Seerr answered with an error ({r.status_code})", 502, "seerr.error", http=r.status_code)
+        if r.status_code >= 400:
+            raise SeerrError(f"Seerr refused the Jellyfin sign-in ({r.status_code})", 502, "seerr.refused",
+                             http=r.status_code)
+        return self._store(user, r)
+
+    async def start_jellyfin(self, user: str) -> tuple[str, str]:
+        """A new Quick Connect code, started by Seerr on its own Jellyfin: returns (handle, code). The secret stays
+        here; the user enters the code in a Jellyfin app and `poll_jellyfin` finishes the connect."""
+        self._prune()
+        r = await self._seerr("POST", "/auth/jellyfin/quickconnect/initiate")
+        if r.status_code >= 500:
+            raise SeerrError(f"Seerr answered with an error ({r.status_code})", 502, "seerr.error", http=r.status_code)
+        if r.status_code >= 400:
+            raise SeerrError("Seerr could not start Quick Connect. Is Seerr set up with Jellyfin, with Quick Connect"
+                             " on?", 502, "seerr.quickConnectOff")
+        try:
+            body = r.json()
+            code, secret = str(body["code"]), str(body["secret"])
+        except (ValueError, KeyError, TypeError):
+            raise SeerrError("Seerr sent an unreadable answer", 502, "seerr.unreadable") from None
+        for old in [h for h, (u, _, _) in self.qc.items() if u == user]:
+            self.qc.pop(old, None)
+        handle = secrets.token_urlsafe(16)
+        self.qc[handle] = (user, secret, self.clock())
+        return handle, code
+
+    async def poll_jellyfin(self, user: str, handle: str) -> str | None:
+        """None while the code is not approved yet; once it is, signs in and returns the Seerr name."""
+        pending = self.qc.get(handle)
+        if not pending or pending[0] != user:          # unknown, or someone else's: left alone
+            raise SeerrError("Unknown or foreign connect attempt", 400, "seerr.badAttempt")
+        _, secret, created = pending
+        if self.clock() - created > self.pin_ttl:
+            self.qc.pop(handle, None)
+            raise SeerrError("The connect attempt expired", 400, "seerr.attemptExpired")
+        r = await self._seerr("GET", "/auth/jellyfin/quickconnect/check", params={"secret": secret})
+        if r.status_code == 404:                        # Seerr or Jellyfin already forgot it
+            self.qc.pop(handle, None)
+            raise SeerrError("The connect attempt expired", 400, "seerr.attemptExpired")
+        if r.status_code >= 400:
+            raise SeerrError(f"Seerr answered with an error ({r.status_code})", 502, "seerr.error", http=r.status_code)
+        try:
+            approved = bool(r.json().get("authenticated"))
+        except (ValueError, AttributeError):
+            raise SeerrError("Seerr sent an unreadable answer", 502, "seerr.unreadable") from None
+        if not approved:
+            return None
+        if self.qc.pop(handle, None) is None:           # another poll claimed it meanwhile: it signs in, not us
+            return None
+        try:
+            return await self.sign_in_jellyfin(user, secret)
+        except SeerrError as e:
+            # The JS keeps polling on these codes (TRANSIENT in static/js/seerr.js): keep the attempt for the retry.
+            if e.code in _TRANSIENT and not any(u == user for u, _, _ in self.qc.values()):
+                self.qc[handle] = (user, secret, created)
+            raise
+
+    def _store(self, user: str, r: httpx.Response) -> str:
+        """Keeps the session cookie of a successful Seerr sign-in for this user. Returns the Seerr name."""
         cookie = r.cookies.get(COOKIE)
         if not cookie:
             raise SeerrError("Seerr did not start a session", 502, "seerr.noSession")
