@@ -245,6 +245,7 @@ def load_inputs(conn: sqlite3.Connection, media=None) -> tuple[list, list]:
                     break
         if row is not None:
             c.lb_watched = bool(row["watched"])
+            c.last_watched = parse_iso(row["watched_date"]) if row["watched"] and row["watched_date"] else None
             c.my_rating = row["rating"]
             c.liked = bool(row["liked"])
             c.on_watchlist = bool(row["watchlist"]) and not row["watched"]
