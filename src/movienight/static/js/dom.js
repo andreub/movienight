@@ -44,6 +44,7 @@ const ICONS = {
   check: '<path d="M4 12l5 5L20 6"/>',
   alert: '<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/>',
   watchlist: '<path d="M6 3h12v18l-6-4-6 4z"/>',
+  rewatch: '<path d="M20 12a8 8 0 1 1-2.5-5.8"/><path d="M20 4v5h-5"/>',
   director: '<path d="M4 9h16v11H4zM4 9l2-5 14 2-1 3M9 4.5L8 9M14 5.5L13 9"/>',
   cast: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-5 4-7 8-7s7 2 8 7"/>',
   genre: '<path d="M3 12V3h9l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.5"/>',

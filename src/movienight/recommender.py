@@ -100,6 +100,7 @@ class Cand:
     nt: str = ""                                    # normalised title (search)
     # user state, filled by the loader
     lb_watched: bool = False
+    last_watched: datetime | None = None   # date of the latest Letterboxd watch
     my_rating: float | None = None
     liked: bool = False
     on_watchlist: bool = False
@@ -115,6 +116,10 @@ class Cand:
     @property
     def watched(self) -> bool:
         return self.plex_watched or self.lb_watched or self.seen_local
+
+    @property
+    def favourite(self) -> bool:
+        return self.vote == LOVE or self.liked or (self.my_rating is not None and self.my_rating >= 4)
 
     @property
     def seen_here(self) -> bool:

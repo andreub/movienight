@@ -150,8 +150,8 @@ export function mount(root, route) {
 
   function emptyState() {
     return h('div', { class: 'state' },
-      h('p', { class: 'state__title', text: hasAnyFilters(filters) ? t('tonight.empty.filtered') : t('browse.empty.title') }),
-      h('p', { class: 'state__text', text: hasAnyFilters(filters)
+      h('p', { class: 'state__title', text: filters.rw ? t('tonight.empty.rewatch') : hasAnyFilters(filters) ? t('tonight.empty.filtered') : t('browse.empty.title') }),
+      h('p', { class: 'state__text', text: filters.rw ? t('tonight.empty.rewatchText') : hasAnyFilters(filters)
         ? t('browse.empty.filteredText')
         : t('browse.empty.text', { server: serverName() }) }),
       hasAnyFilters(filters)

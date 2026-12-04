@@ -301,8 +301,8 @@ export function mount(root, route) {
     const filtered = hasQuickFilters(filters) || filters.saga;
     return h('div', { class: 'state' },
       h('div', { class: 'state__art', 'aria-hidden': 'true' }, genPoster({ title: t('tonight.nothingPlaying'), year: null })),
-      h('p', { class: 'state__title', text: filtered ? t('tonight.empty.filtered') : t('tonight.empty.title') }),
-      h('p', { class: 'state__text', text: filtered
+      h('p', { class: 'state__title', text: filters.rw ? t('tonight.empty.rewatch') : filtered ? t('tonight.empty.filtered') : t('tonight.empty.title') }),
+      h('p', { class: 'state__text', text: filters.rw ? t('tonight.empty.rewatchText') : filtered
         ? t('tonight.empty.filteredText')
         : t('tonight.empty.text', { server: serverName() }) }),
       filtered

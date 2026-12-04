@@ -24,8 +24,18 @@ export function filterBar({ time = false, saga = false } = {}) {
   });
   const watchlist = h('button', {
     type: 'button', class: 'chip chip--toggle', 'aria-pressed': 'false', title: t('filters.watchlist'),
-    onclick: () => setFilters({ wl: watchlist.getAttribute('aria-pressed') !== 'true' }),
+    onclick: () => {
+      const on = watchlist.getAttribute('aria-pressed') !== 'true';
+      setFilters(on ? { wl: true, rw: false } : { wl: false });
+    },
   }, icon('watchlist'), h('span', { class: 'chip__label', text: t('filters.watchlist') }));
+  const rewatch = h('button', {
+    type: 'button', class: 'chip chip--toggle', 'aria-pressed': 'false', title: t('filters.rewatch'),
+    onclick: () => {
+      const on = rewatch.getAttribute('aria-pressed') !== 'true';
+      setFilters(on ? { rw: true, wl: false } : { rw: false });
+    },
+  }, icon('rewatch'), h('span', { class: 'chip__label', text: t('filters.rewatch') }));
   // The next film of each saga the user has started, in the library. Hidden until Tonight learns there is one.
   const sagaChip = saga ? h('button', {
     type: 'button', class: 'chip chip--toggle', 'aria-pressed': 'false', hidden: true,
@@ -56,6 +66,7 @@ export function filterBar({ time = false, saga = false } = {}) {
       timeCtl ? timeCtl.chip : h('fieldset', { class: 'seg' }, h('legend', { class: 'sr-only', text: t('filters.length') }), runtimeInputs.map(([, l]) => l)),
       eraCtl.chip,
       watchlist,
+      rewatch,
       sagaChip,
       reset),
     timeCtl?.note);
@@ -139,6 +150,7 @@ export function filterBar({ time = false, saga = false } = {}) {
     timeCtl?.sync(f);
     for (const [input] of runtimeInputs) input.checked = input.value === String(f.rt ?? '');
     watchlist.setAttribute('aria-pressed', String(f.wl));
+    rewatch.setAttribute('aria-pressed', String(f.rw));
     if (sagaChip) {
       sagaChip.setAttribute('aria-pressed', String(f.saga));
       sagaChip.hidden = !f.saga && !sagaFilms;
