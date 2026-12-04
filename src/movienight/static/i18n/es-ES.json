@@ -670,7 +670,7 @@
  "tonight.empty.filtered": "No hay nada que encaje con estos filtros",
  "tonight.empty.filteredText": "Todas las pelis que encajan están vistas u ocultas. Quita algún filtro para ver más.",
  "tonight.empty.rewatch": "Ninguna favorita aquí",
- "tonight.empty.rewatchText": "Ninguna de tus películas favoritas ya vistas (con corazón, like o 4+ estrellas) encaja con estos filtros.",
+ "tonight.empty.rewatchText": "Ninguna de tus películas favoritas ya vistas (con corazón, pulgar arriba, like o 4+ estrellas) encaja con estos filtros.",
  "tonight.empty.text": "Puede que tu biblioteca de {server} aún se esté sincronizando. Mira el progreso en Ajustes.",
  "tonight.empty.title": "Aún no hay propuestas",
  "tonight.finding": "Buscando una peli",

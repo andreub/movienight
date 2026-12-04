@@ -119,7 +119,16 @@ class Cand:
 
     @property
     def favourite(self) -> bool:
-        return self.vote == LOVE or self.liked or (self.my_rating is not None and self.my_rating >= 4)
+        """A rewatch candidate: loved, Letterboxd liked / 4+ stars, or a thumb up; a thumb down vetoes."""
+        if self.vote == -1:
+            return False
+        return bool(self.vote) or self.liked or (self.my_rating is not None and self.my_rating >= 4)
+
+    @property
+    def fav_weight(self) -> float:
+        """Rewatch pick weight: full for a strong favourite, half when only a thumb up makes it one."""
+        strong = self.vote == LOVE or self.liked or (self.my_rating is not None and self.my_rating >= 4)
+        return 1.0 if strong else 0.5
 
     @property
     def seen_here(self) -> bool:

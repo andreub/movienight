@@ -394,7 +394,7 @@ def pick(cands: list[Cand], exclude: set[int], rng: random.Random | None = None,
     weights = [math.exp((c.match - top) / 5.0) for c in pool]
     if rewatch:
         now = datetime.now(timezone.utc)
-        weights = [w * _rewatch_factor(c, now) for w, c in zip(weights, pool)]
+        weights = [w * _rewatch_factor(c, now) * c.fav_weight for w, c in zip(weights, pool)]
     chosen = rng.choices(pool, weights=weights, k=1)[0]
     rest = [c for c in pool if c.id != chosen.id]
     picked: list[Cand] = []
