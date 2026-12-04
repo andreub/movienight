@@ -328,6 +328,7 @@ export function mount(root, route) {
 
   function update(r) {
     filters = r.filters;
+    hint.hidden = Boolean(filters.rw);   // the "mark the classics you saw" tip makes no sense when rewatching
     bar.sync(filters);
     if (holdLoad) {
       if (filters.rt == null) { if (!data) fill(stage, skeleton()); return; }
