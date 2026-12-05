@@ -174,7 +174,7 @@ The UI can run without a backend in mock mode at http://localhost:8080/?mock=1.
 | `MOVIENIGHT_JELLYFIN_ALLOWED_USERS` | empty | Jellyfin login only: comma-separated Jellyfin user names or ids allowed in; empty = `MOVIENIGHT_JELLYFIN_USER`, else the library's account (the first Quick Connect sign-in) |
 | `MOVIENIGHT_PLEX_OWNER` | empty | Plex login only: the account id, username or email allowed in; empty = the first sign-in (or the account of the stored token) |
 | `MOVIENIGHT_COMPLETIONIST` | on | The Complete tab (sagas, franchises, series, lists, directors, actors). `0`/`false`/`no`: tab hidden, `/api/completions*` answers 404, and the sync skips the collection, collection-search, keyword and person-credit lookups |
-| `MOVIENIGHT_SEERR_URL` | empty | Overseerr / Jellyseerr API base including `/api/v1` (e.g. `https://seerr.example.com/api/v1`): each user connects their own Seerr account through Plex to request films missing from the library (see Completionist). No API key; unset = feature hidden |
+| `MOVIENIGHT_SEERR_URL` | empty | Overseerr / Jellyseerr API base including `/api/v1` (e.g. `https://seerr.example.com/api/v1`): each user connects their own Seerr account (through Plex, or with a Jellyfin Quick Connect code: Setup → Connect Seerr, or the Jellyfin sign-in's own code) to request films missing from the library (see Completionist). No API key; unset = feature hidden |
 | `MOVIENIGHT_PUBLIC_URL` | empty | OIDC login only: the public URL of the app; the redirect is `<MOVIENIGHT_PUBLIC_URL>/login/callback` |
 | `MOVIENIGHT_OIDC_ISSUER` / `_CLIENT_ID` | empty | OIDC login only: issuer URL (turns OIDC on) and public PKCE client id |
 | `MOVIENIGHT_OIDC_ALLOWED_SUBS` | empty | OIDC login only: comma-separated `sub` claims allowed in; empty = anyone the provider signs in |
@@ -344,6 +344,15 @@ exception is the canonical lists, which ship with the app.
   only Seerr's session cookie for that user (`seerr_sessions`, never the Plex token), so requests carry the user's
   own Seerr permissions and approval rules. The line then reads *<name> · Disconnect*, or *Session expired ·
   Reconnect Seerr* once Seerr stops accepting the session.
+  - With Jellyfin, **Connect Seerr** shows a Quick Connect code that Seerr starts on its own Jellyfin: enter it in a
+    Jellyfin app (Settings → Quick Connect) and the line turns to *<name> · Disconnect*. With the Jellyfin login the
+    sign-in's own approved Quick Connect secret is also handed to Seerr (`POST /auth/jellyfin/quickconnect/authenticate`),
+    so the user is connected at sign-in without a second code. It is best effort (logged, at most 3 s) and Seerr must be
+    set up with the same Jellyfin server. Either way the
+    Jellyfin user must be imported in Seerr (or *Enable New Jellyfin Sign-In* there). Works with any
+    `MOVIENIGHT_LOGIN`; Connect also serves to reconnect.
+    The *Open Jellyfin* link uses `MOVIENIGHT_JELLYFIN_PUBLIC_URL` / `MOVIENIGHT_JELLYFIN_URL`, assuming Seerr uses the
+    same Jellyfin server.
   - Connected users get **Request** in place of the disabled Play in the panel of a film missing from the library,
     then a quiet chip: *Requested* (pending or approved in Seerr) or *Available soon* (Seerr has it; it appears in
     the library after the next sync). Missing posters on Complete (List and Screen) carry the same state as a small
@@ -353,8 +362,10 @@ exception is the canonical lists, which ship with the app.
     A request is `POST /request` (`{"mediaType": "movie", "mediaId": <tmdb>}`); one already requested (409)
     counts as requested.
   - API (all per signed-in user): `GET /api/seerr/status` → `{"enabled", "connected", "expired", "name"}`;
-    `POST /api/seerr/connect` → `{"url"}` (the app.plex.tv page; it forwards back to `/api/seerr/callback?pin=<id>`,
-    which redirects to `/?seerr=connected` or `/?seerr=failed`); `DELETE /api/seerr/session` disconnects;
+    `POST /api/seerr/connect` → Plex `{"url"}` (the app.plex.tv page; it forwards back to
+    `/api/seerr/callback?pin=<id>`, which redirects to `/?seerr=connected` or `/?seerr=failed`; Plex only) or
+    Jellyfin `{"id", "code", "url"}` then `GET /api/seerr/connect/{id}` → `{"status": "pending"}` or
+    `{"status": "connected", "name"}`; `DELETE /api/seerr/session` disconnects;
     `GET /api/seerr/statuses?tmdb=1,2,3` → `{"statuses": {"1": "requested"}}` (`none`, `requested`,
     `available`); `POST /api/seerr/request/{tmdb_id}` → `{"status": ...}`. 409 = not connected or the session
     expired (Reconnect), 403 = the Seerr account may not request films, 502/504 = Seerr unreachable.

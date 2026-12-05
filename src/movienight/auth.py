@@ -361,10 +361,13 @@ class JellyfinLogin:
 
     `allowed`: lower-cased Jellyfin user names or ids. When it is empty, `owner()` names the one user let in
     (the library's account); with no owner yet, the first sign-in is let in and `adopt` makes it the owner.
-    `adopt(user)`: called once a sign-in is let in; True when it kept the token for the library (not logged out)."""
+    `adopt(user)`: called once a sign-in is let in; True when it kept the token for the library (not logged out).
+    `signed_in(subject, secret)`: called for a user let in, with the approved secret and before the token is logged
+    out (Seerr signs in with the same secret). It must not raise: the sign-in does not depend on it."""
 
     def __init__(self, base: str, http: httpx.AsyncClient, allowed: set[str], jf_api, *,
-                 owner: Callable[[], str], adopt: Callable[[dict], Awaitable[bool]], public_url: str = ""):
+                 owner: Callable[[], str], adopt: Callable[[dict], Awaitable[bool]], public_url: str = "",
+                 signed_in: Callable[[str, str], Awaitable[None]] | None = None):
         self.base = base.rstrip("/")
         self.public_url = public_url.rstrip("/")             # MOVIENIGHT_JELLYFIN_PUBLIC_URL, for the link only
         self.http = http
@@ -372,6 +375,7 @@ class JellyfinLogin:
         self.jf = jf_api
         self.owner = owner
         self.adopt = adopt
+        self.signed_in = signed_in
         self._codes: dict[str, dict] = {}                    # handle -> secret, device, nonce, next, expires
         self._code_starts: list[float] = []
         self._client_starts: dict[str, list[float]] = {}     # the same, per client address
@@ -484,6 +488,9 @@ class JellyfinLogin:
                 except httpx.HTTPError as e:
                     log.warning("could not set up the Jellyfin library at sign-in: %s", type(e).__name__)
                     adopt_failed = True
+            # Runs inside the sign-in poll: a slow Seerr delays it by at most SEERR_AT_SIGN_IN_TIMEOUT (3 s, app.py).
+            if self.signed_in and self.allows(user["user_id"], name):
+                await self.signed_in("jellyfin:" + user["user_id"], item["secret"])
         finally:
             if not kept:
                 await self._end(item["device"], user["token"])
