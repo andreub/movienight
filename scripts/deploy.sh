@@ -235,7 +235,7 @@ if [ -n "$current" ] && [ "$current" != "$IMAGE:latest" ]; then
 else
   backup_db "v$VERSION"
   echo "==> Asking Watchtower on $HOST to update $IMAGE"
-  ssh "$HOST" "$REMOTE_PATH"'; cd ~/etc && eval "$(DIRENV_LOG_FORMAT= direnv export bash)" && test -n "$ACME_DOMAIN" && test -n "$WATCHTOWER_HTTP_API_TOKEN" && curl -fsS --max-time 600 -X POST -H "Authorization: Bearer $WATCHTOWER_HTTP_API_TOKEN" "https://watchtower.$ACME_DOMAIN/v1/update?image='"$IMAGE"'"'
+  ssh "$HOST" "$REMOTE_PATH"'; cd ~/etc && eval "$(DIRENV_LOG_FORMAT= direnv export bash)" && test -n "$INT_DOMAIN" && test -n "$WATCHTOWER_HTTP_API_TOKEN" && curl -fsS --max-time 600 -X POST -H "Authorization: Bearer $WATCHTOWER_HTTP_API_TOKEN" "https://watchtower.$INT_DOMAIN/v1/update?image='"$IMAGE"'"'
   echo
 fi
 
