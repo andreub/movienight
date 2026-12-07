@@ -196,6 +196,7 @@ def parse_item(it: dict) -> dict:
         "duration_min": round(ticks / 600_000_000) if isinstance(ticks, (int, float)) and ticks else None,
         "rating": float(rating) if isinstance(rating, (int, float)) else None,
         "view_count": views,
+        "last_viewed_at": _iso(ud.get("LastPlayedDate")) if views > 0 else None,
         "added_at": _iso(it.get("DateCreated")),
         "thumb": f"/Items/{quote(item_id, safe='')}/Images/Primary" if image_tags.get("Primary") else None,
         "art": f"/Items/{quote(item_id, safe='')}/Images/Backdrop" if it.get("BackdropImageTags") else None,

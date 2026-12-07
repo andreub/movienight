@@ -100,7 +100,7 @@ class Cand:
     nt: str = ""                                    # normalised title (search)
     # user state, filled by the loader
     lb_watched: bool = False
-    last_watched: datetime | None = None   # date of the latest Letterboxd watch
+    last_watched: datetime | None = None   # date of the latest watch, from Letterboxd, Plex or Jellyfin
     my_rating: float | None = None
     liked: bool = False
     on_watchlist: bool = False
