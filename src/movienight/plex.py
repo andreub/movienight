@@ -220,6 +220,10 @@ def parse_item(md: dict) -> dict:
     added_iso = (
         datetime.fromtimestamp(int(added), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if added else None
     )
+    viewed = md.get("lastViewedAt")
+    viewed_iso = (
+        datetime.fromtimestamp(int(viewed), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if viewed else None
+    )
     duration = md.get("duration")
     rating = md.get("audienceRating") if md.get("audienceRating") is not None else md.get("rating")
     return {
@@ -234,6 +238,7 @@ def parse_item(md: dict) -> dict:
         "duration_min": round(duration / 60000) if duration else None,
         "rating": float(rating) if isinstance(rating, (int, float)) else None,
         "view_count": int(md.get("viewCount") or 0),
+        "last_viewed_at": viewed_iso,
         "added_at": added_iso,
         "thumb": md.get("thumb") or None,
         "art": md.get("art") or None,

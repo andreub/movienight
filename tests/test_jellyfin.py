@@ -194,6 +194,15 @@ def test_parse_item():
     assert jellyfin.parse_item(jf_item("s", "Small", 2000, width=720, height=480))["resolution"] == "sd"
 
 
+def test_parse_item_last_viewed():
+    played = jf_item("p", "Played", 2000, 1, played=True)
+    played["UserData"]["LastPlayedDate"] = "2024-06-07T08:09:10.5000000Z"
+    assert jellyfin.parse_item(played)["last_viewed_at"] == "2024-06-07T08:09:10Z"
+    unplayed = jf_item("u", "Unplayed", 2000, 2)
+    unplayed["UserData"]["LastPlayedDate"] = "2024-06-07T08:09:10Z"
+    assert jellyfin.parse_item(unplayed)["last_viewed_at"] is None
+
+
 def library_item_keys():
     from movienight import plex
     return plex.parse_item({"ratingKey": 1}).keys()

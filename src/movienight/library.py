@@ -185,9 +185,13 @@ def load_inputs(conn: sqlite3.Connection, media=None) -> tuple[list, list]:
         tmdb_id = rs[0]["tmdb_id"]
         meta = _merge_meta(items, details.get(tmdb_id) if tmdb_id else None)
         added = [parse_iso(it.get("added_at")) for it in items if it.get("added_at")]
+        # latest watch on a server, from the items that count as the user's own (not this app's pushes)
+        viewed = [parse_iso(it["last_viewed_at"]) for r, it in zip(rs, items)
+                  if media.count_watched and it.get("view_count", 0) > 0 and it.get("last_viewed_at")
+                  and (r["server_id"], it["rating_key"]) not in pushed]
         c = rec.Cand(
             id=mid, title=meta["title"], year=meta["year"], tmdb_id=tmdb_id, meta=meta, dkey=rs[0]["dkey"],
-            added_at=max(added) if added else None,
+            added_at=max(added) if added else None, last_watched=max(viewed) if viewed else None,
             # Shared servers count too: each server reports the watched state of the account
             # whose token asked, so this is always the user's own (Jellyfin: off with
             # MOVIENIGHT_JELLYFIN_WATCHED=0, e.g. for an account shared with other people).
@@ -245,7 +249,9 @@ def load_inputs(conn: sqlite3.Connection, media=None) -> tuple[list, list]:
                     break
         if row is not None:
             c.lb_watched = bool(row["watched"])
-            c.last_watched = parse_iso(row["watched_date"]) if row["watched"] and row["watched_date"] else None
+            lb_date = parse_iso(row["watched_date"]) if row["watched"] and row["watched_date"] else None
+            if lb_date and (c.last_watched is None or lb_date > c.last_watched):
+                c.last_watched = lb_date
             c.my_rating = row["rating"]
             c.liked = bool(row["liked"])
             c.on_watchlist = bool(row["watchlist"]) and not row["watched"]
