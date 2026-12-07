@@ -217,3 +217,17 @@ def test_tv_ask_tab_scrolls_with_the_dpad(client):
     assert "'data-tv-scroll': ''" in ask and "'data-tv-end': ''" in ask
     assert "if (TV) {\n    input.readOnly = true;" in ask
     assert "if (!TV) input.focus();" in ask   # other clients: "New chat" still focuses the input
+
+
+def test_rewatch_returns_watched_favourites_only(client):
+    from movienight import db
+    titles = lambda path, **p: [m["title"] for m in client.get(path, params={"rewatch": "true", **p}).json()["items"]]
+    assert titles("/api/recommendations") == []        # Gamma is 3.5 stars: not a favourite
+    assert client.get("/api/pick", params={"rewatch": "true"}).status_code == 404
+    with db.session(client.cfg.db_path) as c:
+        c.execute("UPDATE lb_films SET rating=4.0 WHERE name='Gamma'")
+    client.app.state.engine.invalidate()
+    assert titles("/api/recommendations") == ["Gamma"]
+    assert titles("/api/recommendations", mood="light") == []   # moods still apply
+    assert client.get("/api/pick", params={"rewatch": "true"}).json()["pick"]["title"] == "Gamma"
+    assert "Gamma" not in [m["title"] for m in client.get("/api/recommendations").json()["items"]]

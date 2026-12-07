@@ -934,7 +934,7 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
 
     # ---- recommendations
     def filters(mood, genre, max_runtime, min_year, max_year, watchlist_only, include_watched,
-                include_dismissed, server, q, era=None) -> queries.Filters:
+                rewatch, include_dismissed, server, q, era=None) -> queries.Filters:
         if mood in ("recent", "classic"):    # legacy moods, now eras
             if era:
                 raise HTTPException(400, f"mood={mood} is an era now: give either it or era, not both")
@@ -944,7 +944,7 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
         if era and queries.parse_era(era) is None:
             raise HTTPException(400, "Unknown era")
         return queries.Filters(mood=mood or None, era=era or None, genres=genre or [], max_runtime=max_runtime, min_year=min_year,
-                               max_year=max_year, watchlist_only=watchlist_only, include_watched=include_watched,
+                               max_year=max_year, watchlist_only=watchlist_only, include_watched=include_watched, rewatch=rewatch,
                                include_dismissed=include_dismissed, server=server or None, q=(q or "").strip() or None)
 
     def dismissed_now() -> dict:
@@ -1124,13 +1124,13 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
     def eras(
         mood: str | None = None, genre: list[str] = Query(default=[]),
         max_runtime: int | None = Query(None, ge=1), min_year: int | None = None, max_year: int | None = None,
-        watchlist_only: bool = False, include_watched: bool = False, include_dismissed: bool = False,
+        watchlist_only: bool = False, include_watched: bool = False, rewatch: bool = False, include_dismissed: bool = False,
         server: str | None = None, q: str | None = None, tag: str | None = None, tag_family: str | None = None,
         complete: bool = False,
     ):
         """Eras that still have a film to suggest under the other filters (era itself is ignored)."""
         f = filters(mood, genre, max_runtime, min_year, max_year, watchlist_only, include_watched,
-                    include_dismissed, server, q)
+                    rewatch, include_dismissed, server, q)
         if f.era:     # legacy mood=recent|classic means an era, which this endpoint ignores
             f.era = None
         st = engine().get()
@@ -1342,12 +1342,12 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
         sort: Literal["match", "rating", "recent", "year", "runtime"] = "match",
         mood: str | None = None, era: str | None = None, genre: list[str] = Query(default=[]),
         max_runtime: int | None = Query(None, ge=1), min_year: int | None = None, max_year: int | None = None,
-        watchlist_only: bool = False, include_watched: bool = False, include_dismissed: bool = False,
+        watchlist_only: bool = False, include_watched: bool = False, rewatch: bool = False, include_dismissed: bool = False,
         server: str | None = None, q: str | None = None, tag: str | None = None, tag_family: str | None = None,
         complete: bool = False,
     ):
         f = filters(mood, genre, max_runtime, min_year, max_year, watchlist_only, include_watched,
-                    include_dismissed, server, q, era)
+                    rewatch, include_dismissed, server, q, era)
         st, dismissed = engine().get(), dismissed_now()
         tx = texts(request, st)
         cands = base_cands(st, tag, tag_family)
@@ -1367,7 +1367,7 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
         exclude: list[int] = Query(default=[]),
         mood: str | None = None, era: str | None = None, genre: list[str] = Query(default=[]),
         max_runtime: int | None = Query(None, ge=1), min_year: int | None = None, max_year: int | None = None,
-        watchlist_only: bool = False, include_watched: bool = False, include_dismissed: bool = False,
+        watchlist_only: bool = False, include_watched: bool = False, rewatch: bool = False, include_dismissed: bool = False,
         server: str | None = None, q: str | None = None, tag: str | None = None, tag_family: str | None = None,
         complete: bool = False,
     ):
@@ -1375,14 +1375,14 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
         the library, its saga named first in the reasons. `saga_count` (with the completionist on): how many such
         films the other filters leave, so Tonight shows its "Complete a saga" chip only when there is one."""
         f = filters(mood, genre, max_runtime, min_year, max_year, watchlist_only, include_watched,
-                    include_dismissed, server, q, era)
+                    rewatch, include_dismissed, server, q, era)
         st, dismissed = engine().get(), dismissed_now()
         tx = texts(request, st)
         matched = queries.apply_filters(base_cands(st, tag, tag_family), f, dismissed)
         nexts = saga_next(st, tx)
         if complete:
             matched = [c for c in matched if c.id in nexts]
-        result = queries.pick(matched, set(exclude), random.Random())
+        result = queries.pick(matched, set(exclude), random.Random(), rewatch=f.rewatch)
         if result is None:
             raise Problem(404, "pick.none", "Nothing matches these filters")
         chosen, alts = result

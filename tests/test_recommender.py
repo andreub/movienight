@@ -321,3 +321,53 @@ def test_similar_seeds_exclude_films_below_four_stars():
     seeds = {h.title for lst in idx.values() for _, h in lst}
     assert seeds == {"Good One", "Loved Unrated"}
     assert 31 not in idx and idx[32][0][1].title == "Loved Unrated"
+
+
+def test_rewatch_filter_keeps_only_watched_favourites():
+    mk = lambda i, **kw: rec.Cand(i, f"R{i}", 2000, None, kw.pop("meta", meta(["Drama"])), **kw)
+    extra = [mk(901, lb_watched=True, vote=rec.LOVE), mk(902, lb_watched=True, liked=True),
+             mk(903, lb_watched=True, my_rating=4.0), mk(904, lb_watched=True, my_rating=3.5),
+             mk(905, vote=rec.LOVE), mk(906, lb_watched=True, my_rating=4.5, meta=meta(["Horror"]))]
+    f = queries.Filters(rewatch=True)
+    assert {c.id for c in queries.apply_filters(extra, f, {})} == {901, 902, 903, 906}
+    assert {c.id for c in queries.apply_filters(extra, queries.Filters(rewatch=True, mood="scary"), {})} == {906}
+    assert {c.id for c in queries.apply_filters(extra, f, {901: "x"})} == {902, 903, 906}
+
+
+def test_rewatch_pick_favours_long_unseen_films():
+    now = datetime.now(timezone.utc)
+    old = rec.Cand(1, "Old", 2000, None, meta(["Drama"]), lb_watched=True, last_watched=now - timedelta(days=5 * 365))
+    new = rec.Cand(2, "New", 2000, None, meta(["Drama"]), lb_watched=True, last_watched=now - timedelta(days=7))
+    for c in (old, new):
+        c.match = 70
+    rng = random.Random(3)
+    wins = sum(queries.pick([old, new], set(), rng, rewatch=True)[0].id == 1 for _ in range(200))
+    assert wins > 150
+
+
+def test_rewatch_thumb_up_is_a_favourite_and_thumb_down_vetoes():
+    mk = lambda i, **kw: rec.Cand(i, f"T{i}", 2000, None, meta(["Drama"]), **kw)
+    extra = [mk(911, lb_watched=True, vote=1), mk(912, lb_watched=True, vote=-1, my_rating=4.5),
+             mk(913, lb_watched=True, vote=-1, liked=True), mk(914, vote=1)]
+    got = {c.id for c in queries.apply_filters(extra, queries.Filters(rewatch=True), {})}
+    assert got == {911}
+
+
+def test_fav_weight_half_for_thumb_only():
+    mk = lambda **kw: rec.Cand(1, "W", 2000, None, meta(["Drama"]), lb_watched=True, **kw)
+    assert mk(vote=1).fav_weight == 0.5
+    assert mk(vote=rec.LOVE).fav_weight == 1.0
+    assert mk(liked=True).fav_weight == 1.0
+    assert mk(my_rating=4.0).fav_weight == 1.0
+    assert mk(vote=1, my_rating=4.0).fav_weight == 1.0
+
+
+def test_rewatch_pick_prefers_loved_over_thumb_up():
+    last = datetime.now(timezone.utc) - timedelta(days=365)
+    loved = rec.Cand(1, "Loved", 2000, None, meta(["Drama"]), lb_watched=True, vote=rec.LOVE, last_watched=last)
+    thumb = rec.Cand(2, "Thumb", 2000, None, meta(["Drama"]), lb_watched=True, vote=1, last_watched=last)
+    for c in (loved, thumb):
+        c.match = 70
+    rng = random.Random(7)
+    wins = sum(queries.pick([loved, thumb], set(), rng, rewatch=True)[0].id == 1 for _ in range(300))
+    assert wins > 0.58 * 300

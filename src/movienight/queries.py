@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 import random
-from datetime import date, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from dataclasses import dataclass, field
 
 from .recommender import Cand
@@ -287,6 +287,7 @@ class Filters:
     max_year: int | None = None
     watchlist_only: bool = False
     include_watched: bool = False
+    rewatch: bool = False
     include_dismissed: bool = False
     server: str | None = None
     q: str | None = None
@@ -298,7 +299,10 @@ def apply_filters(cands: list[Cand], f: Filters, dismissed: dict, skip_genre: bo
     genres = set(f.genres)
     out = []
     for c in cands:
-        if not f.include_watched and c.watched:
+        if f.rewatch:
+            if not (c.watched and c.favourite):
+                continue
+        elif not f.include_watched and c.watched:
             continue
         if not f.include_dismissed and c.id in dismissed:
             continue
@@ -372,14 +376,25 @@ def _jaccard(a: set, b: set) -> float:
     return len(a & b) / len(a | b) if a | b else 0.0
 
 
+def _rewatch_factor(c: Cand, now: datetime) -> float:
+    if c.last_watched is None:
+        return 1.0
+    lw = c.last_watched if c.last_watched.tzinfo else c.last_watched.replace(tzinfo=timezone.utc)
+    years = max((now - lw).days, 0) / 365.0
+    return 0.1 + 0.9 * min(years, 3.0) / 3.0
+
+
 def pick(cands: list[Cand], exclude: set[int], rng: random.Random | None = None,
-         pool_size: int = 40, n_alt: int = 3) -> tuple[Cand, list[Cand]] | None:
+         pool_size: int = 40, n_alt: int = 3, rewatch: bool = False) -> tuple[Cand, list[Cand]] | None:
     rng = rng or random
     pool = [c for c in sort_cands(cands, "match") if c.id not in exclude][:pool_size]
     if not pool:
         return None
     top = pool[0].match
     weights = [math.exp((c.match - top) / 5.0) for c in pool]
+    if rewatch:
+        now = datetime.now(timezone.utc)
+        weights = [w * _rewatch_factor(c, now) * c.fav_weight for w, c in zip(weights, pool)]
     chosen = rng.choices(pool, weights=weights, k=1)[0]
     rest = [c for c in pool if c.id != chosen.id]
     picked: list[Cand] = []
