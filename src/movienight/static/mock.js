@@ -293,6 +293,7 @@ function filter(p, pool = movies) {
     && (!tagTest || tagTest(m))
     && (!p.max_runtime || (m.runtime && m.runtime <= p.max_runtime))
     && (!p.watchlist_only || m.on_watchlist)
+    && (!p.animation || (p.animation === 'only') === m.genres.includes('Animation'))
     && genres.every((g) => m.genres.includes(g))
     && (!q || m.title.toLowerCase().includes(q)));
 }

@@ -1,4 +1,4 @@
-// Quick filters shared by Tonight and Browse: mood, Letterboxd tag, runtime, watchlist only; on Tonight also
+// Quick filters shared by Tonight and Browse: mood, Letterboxd tag, runtime, watchlist only, animation (animated / live action); on Tonight also
 // "Complete a saga" (`saga: true`), shown only while it has a film to offer (see sagaCount).
 import { getMoods, getEras, getTags } from './api.js';
 import { h, icon } from './dom.js';
@@ -59,12 +59,36 @@ export function filterBar({ time = false, saga = false } = {}) {
   eraCtl.chip.hidden = true;
   eraCtl.label.textContent = t('filters.anyEra');
 
+  // Animation: animated films only, live action only, or both. A compact menu like the era one, always shown.
+  // The chip icon follows the choice (film strip = both, wand = animated, movie camera = live action); on phones
+  // only the icon and chevron show, the label stays for screen readers.
+  const animIcons = { both: 'film', only: 'animation', none: 'liveaction' };
+  let animIcon = 'film';
+  const animOptions = () => [
+    [null, t('filters.animation.both')], ['only', t('filters.animation.only')], ['none', t('filters.animation.live')],
+  ];
+  const animCtl = dropdown({
+    iconName: 'film',
+    build: () => h('ul', null,
+      animOptions().map(([an, label]) => animCtl.item(label, null, (state?.an || null) === an, () => setFilters({ an })))),
+  });
+  animCtl.button.classList.add('chip--iconnarrow');
+  const animLabel = (an) => animOptions().find(([a]) => a === an)[1];
+  const setAnimButton = (an) => {
+    const text = `${t('filters.animation')}: ${animLabel(an)}`;
+    animCtl.button.title = text;
+    animCtl.button.setAttribute('aria-label', text);
+  };
+  setAnimButton(null);
+  animCtl.label.textContent = t('filters.animation.both');
+
   const el = h('div', { class: 'filters' },
     moods,
     editions,
     h('div', { class: 'filters__row' },
       timeCtl ? timeCtl.chip : h('fieldset', { class: 'seg' }, h('legend', { class: 'sr-only', text: t('filters.length') }), runtimeInputs.map(([, l]) => l)),
       eraCtl.chip,
+      animCtl.chip,
       watchlist,
       rewatch,
       sagaChip,
@@ -144,6 +168,15 @@ export function filterBar({ time = false, saga = false } = {}) {
     showEras();
     loadEras();
     eraCtl.button.classList.toggle('is-active', !!f.era);
+    animCtl.button.classList.toggle('is-active', !!f.an);
+    const an = f.an || null;
+    animCtl.label.textContent = animLabel(an);
+    setAnimButton(an);
+    const wanted = animIcons[an || 'both'];
+    if (wanted !== animIcon) {
+      animCtl.button.querySelector('.icon').replaceWith(icon(wanted));
+      animIcon = wanted;
+    }
     const fam = familyOf(f);
     for (const b of familyButtons) b.setAttribute('aria-pressed', String(b.dataset.family === fam?.family));
     syncEditions(f);

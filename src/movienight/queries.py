@@ -291,6 +291,7 @@ class Filters:
     include_dismissed: bool = False
     server: str | None = None
     q: str | None = None
+    animation: str | None = None     # "only" | "exclude" | None: animated films only / live action only / both
 
 
 def apply_filters(cands: list[Cand], f: Filters, dismissed: dict, skip_genre: bool = False) -> list[Cand]:
@@ -320,6 +321,10 @@ def apply_filters(cands: list[Cand], f: Filters, dismissed: dict, skip_genre: bo
             continue
         if genres and not skip_genre and not (genres & set(c.meta.get("genres") or [])):
             continue
+        if f.animation:       # not skipped with skip_genre: the genre facets reflect it
+            animated = "Animation" in (c.meta.get("genres") or [])
+            if (f.animation == "only") != animated:
+                continue
         if q:
             if not c.nt:
                 c.nt = norm_title(c.title) + " " + norm_title(c.meta.get("original_title"))
