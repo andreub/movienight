@@ -1,4 +1,4 @@
-// Quick filters shared by Tonight and Browse: mood, Letterboxd tag, runtime, watchlist only; on Tonight also
+// Quick filters shared by Tonight and Browse: mood, Letterboxd tag, runtime, watchlist only, animation (animated / live action); on Tonight also
 // "Complete a saga" (`saga: true`), shown only while it has a film to offer (see sagaCount).
 import { getMoods, getEras, getTags } from './api.js';
 import { h, icon } from './dom.js';
@@ -59,12 +59,26 @@ export function filterBar({ time = false, saga = false } = {}) {
   eraCtl.chip.hidden = true;
   eraCtl.label.textContent = t('filters.anyEra');
 
+  // Animation: animated films only, live action only, or both. A compact menu like the era one, always shown.
+  const animOptions = () => [
+    [null, t('filters.animation.both')], ['only', t('filters.animation.only')], ['none', t('filters.animation.live')],
+  ];
+  const animCtl = dropdown({
+    iconName: 'screen',
+    build: () => h('ul', null,
+      animOptions().map(([an, label]) => animCtl.item(label, null, (state?.an || null) === an, () => setFilters({ an })))),
+  });
+  animCtl.button.title = t('filters.animation');
+  animCtl.button.setAttribute('aria-label', t('filters.animation'));
+  animCtl.label.textContent = t('filters.animation.both');
+
   const el = h('div', { class: 'filters' },
     moods,
     editions,
     h('div', { class: 'filters__row' },
       timeCtl ? timeCtl.chip : h('fieldset', { class: 'seg' }, h('legend', { class: 'sr-only', text: t('filters.length') }), runtimeInputs.map(([, l]) => l)),
       eraCtl.chip,
+      animCtl.chip,
       watchlist,
       rewatch,
       sagaChip,
@@ -144,6 +158,8 @@ export function filterBar({ time = false, saga = false } = {}) {
     showEras();
     loadEras();
     eraCtl.button.classList.toggle('is-active', !!f.era);
+    animCtl.button.classList.toggle('is-active', !!f.an);
+    animCtl.label.textContent = animOptions().find(([an]) => an === (f.an || null))[1];
     const fam = familyOf(f);
     for (const b of familyButtons) b.setAttribute('aria-pressed', String(b.dataset.family === fam?.family));
     syncEditions(f);

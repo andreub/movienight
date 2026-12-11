@@ -33,7 +33,7 @@ network.
 
 ## Features
 
-- 🎯 **Tonight's pick and Browse**: taste-ranked recommendations from your library, with moods, length and watchlist filters.
+- 🎯 **Tonight's pick and Browse**: taste-ranked recommendations from your library, with moods, length, era, animation (animated only, live action only, or both) and watchlist filters.
 - 📥 **Letterboxd import**: export folder or ZIP upload as the baseline, plus new diary entries from the public RSS feed.
 - 🏷️ **Letterboxd tags as reference groups**: "Like my Sitges 2025" style filters.
 - 🎞️ **Plex or Jellyfin**: one media server at a time; Plex PIN login, Jellyfin user and password from the environment, or the token of a Quick Connect sign-in.

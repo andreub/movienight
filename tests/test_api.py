@@ -219,6 +219,27 @@ def test_tv_ask_tab_scrolls_with_the_dpad(client):
     assert "if (!TV) input.focus();" in ask   # other clients: "New chat" still focuses the input
 
 
+def test_animation_filter_splits_animated_and_live_action(client):
+    import json
+    from movienight import db
+    with db.session(client.cfg.db_path) as c:      # make "Horror Short" (tmdb 115) an animated film
+        raw = json.loads(c.execute("SELECT json FROM tmdb_details WHERE tmdb_id=115").fetchone()[0])
+        raw["genres"] = ["Animation", "Horror"]
+        c.execute("UPDATE tmdb_details SET json=? WHERE tmdb_id=115", (json.dumps(raw),))
+    client.app.state.engine.invalidate()
+    titles = lambda **p: {m["title"] for m in client.get("/api/recommendations", params={"limit": 200, **p}).json()["items"]}
+    both = titles()
+    assert "Horror Short" in both and len(both) > 1
+    assert titles(animation="only") == {"Horror Short"}
+    assert titles(animation="exclude") == both - {"Horror Short"}
+    for _ in range(5):
+        assert client.get("/api/pick", params={"animation": "only"}).json()["pick"]["title"] == "Horror Short"
+        assert client.get("/api/pick", params={"animation": "exclude"}).json()["pick"]["title"] != "Horror Short"
+    assert client.get("/api/eras", params={"animation": "only"}).status_code == 200
+    for path in ("/api/recommendations", "/api/pick", "/api/eras"):
+        assert client.get(path, params={"animation": "both"}).status_code == 422
+
+
 def test_rewatch_returns_watched_favourites_only(client):
     from movienight import db
     titles = lambda path, **p: [m["title"] for m in client.get(path, params={"rewatch": "true", **p}).json()["items"]]
