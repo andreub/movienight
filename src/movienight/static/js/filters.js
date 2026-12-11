@@ -60,16 +60,26 @@ export function filterBar({ time = false, saga = false } = {}) {
   eraCtl.label.textContent = t('filters.anyEra');
 
   // Animation: animated films only, live action only, or both. A compact menu like the era one, always shown.
+  // The chip icon follows the choice (film strip = both, wand = animated, movie camera = live action); on phones
+  // only the icon and chevron show, the label stays for screen readers.
+  const animIcons = { both: 'film', only: 'animation', none: 'liveaction' };
+  let animIcon = 'film';
   const animOptions = () => [
     [null, t('filters.animation.both')], ['only', t('filters.animation.only')], ['none', t('filters.animation.live')],
   ];
   const animCtl = dropdown({
-    iconName: 'screen',
+    iconName: 'film',
     build: () => h('ul', null,
       animOptions().map(([an, label]) => animCtl.item(label, null, (state?.an || null) === an, () => setFilters({ an })))),
   });
-  animCtl.button.title = t('filters.animation');
-  animCtl.button.setAttribute('aria-label', t('filters.animation'));
+  animCtl.button.classList.add('chip--iconnarrow');
+  const animLabel = (an) => animOptions().find(([a]) => a === an)[1];
+  const setAnimButton = (an) => {
+    const text = `${t('filters.animation')}: ${animLabel(an)}`;
+    animCtl.button.title = text;
+    animCtl.button.setAttribute('aria-label', text);
+  };
+  setAnimButton(null);
   animCtl.label.textContent = t('filters.animation.both');
 
   const el = h('div', { class: 'filters' },
@@ -159,7 +169,14 @@ export function filterBar({ time = false, saga = false } = {}) {
     loadEras();
     eraCtl.button.classList.toggle('is-active', !!f.era);
     animCtl.button.classList.toggle('is-active', !!f.an);
-    animCtl.label.textContent = animOptions().find(([an]) => an === (f.an || null))[1];
+    const an = f.an || null;
+    animCtl.label.textContent = animLabel(an);
+    setAnimButton(an);
+    const wanted = animIcons[an || 'both'];
+    if (wanted !== animIcon) {
+      animCtl.button.querySelector('.icon').replaceWith(icon(wanted));
+      animIcon = wanted;
+    }
     const fam = familyOf(f);
     for (const b of familyButtons) b.setAttribute('aria-pressed', String(b.dataset.family === fam?.family));
     syncEditions(f);
