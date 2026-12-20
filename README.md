@@ -721,6 +721,7 @@ src/movienight/            FastAPI app (app.py), sync jobs (sync.py), SQLite sto
 tests/                     pytest suite
 scripts/deploy.sh          Deploy / preview deploy to your server
 scripts/build_list.py      Builds a canonical list from scripts/lists/*.tsv (dev only, needs a TMDB token)
+scripts/ai_taste_experiment.py  Measures whether AI taste patterns predict ratings better (dev only; sends ratings to the AI provider)
 .github/workflows/         Release, Preview image, PR title check
 Dockerfile                 Non-root image, read-only root filesystem at runtime
 docker-compose.yml         Local run with a private data volume
