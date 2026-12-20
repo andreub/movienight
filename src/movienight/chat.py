@@ -13,9 +13,10 @@ SSE contract (POST /api/chat, text/event-stream, JSON `data:` payloads):
   movies  {"items": [Movie + "pitch", ...]}   the final recommendation (Movie = /api/recommendations item)
   error   {"detail": str}                     friendly message, never a stack trace or secret
   done    {}                                  always the last event
-A question asked once the monthly budget is spent is answered with a plain `text` event (no API call).
+A question asked once the monthly budget or the daily token limit is spent is answered with a plain `text` event (no API call).
 GET /api/chat/status: {enabled, provider, model, problem (null or a config hint, never a secret), usage}
-with usage = {month, spent_usd, budget_usd (null = no limit), questions, tokens, model, exhausted}.
+with usage = {month, spent_usd, budget_usd (null = no limit), questions, tokens, model, exhausted,
+day: {date, tokens, limit (null = no limit), exhausted}}; months and days are UTC.
 """
 from __future__ import annotations
 
@@ -156,6 +157,9 @@ PRICES: dict[str, tuple[float, float]] = {
 CACHE_WRITE_MULT = 1.25
 CACHE_READ_MULT = 0.1
 DEFAULT_BUDGET_USD = 2.0
+# Tokens per UTC day with the openai provider, where a free tier (price 0) never trips the monthly budget.
+# Half of Groq's free 200K a day, so other apps on the same account keep a share.
+OPENAI_DAILY_TOKENS = 100_000
 
 
 def price_for(model: str) -> tuple[float, float]:
@@ -204,6 +208,17 @@ def monthly_budget() -> float:
     return v if math.isfinite(v) and v >= 0 else DEFAULT_BUDGET_USD
 
 
+def daily_limit() -> int:
+    """Tokens per UTC day; 0 = no limit. Unset, blank or invalid = 100,000 (openai) or no limit (anthropic,
+    which has the monthly budget)."""
+    default = OPENAI_DAILY_TOKENS if provider() == "openai" else 0
+    try:
+        v = int(_env("MOVIENIGHT_AI_DAILY_TOKENS"))
+    except ValueError:
+        return default
+    return v if v >= 0 else default
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)       # patched in tests
 
@@ -212,8 +227,13 @@ def current_month() -> str:
     return _now().strftime("%Y-%m")
 
 
-def record_usage(conn, model: str, usage: Usage | None, *, new_question: bool) -> None:
-    """usage: the neutral Usage of one API request (None = the provider sent none: counts the request only)."""
+def current_day() -> str:
+    return _now().strftime("%Y-%m-%d")
+
+
+def record_usage(conn, model: str, usage: Usage | None, *, new_question: bool, estimated: int = 0) -> None:
+    """usage: the neutral Usage of one API request (None = the provider sent none: counts the request only, and
+    `estimated` tokens towards the daily limit)."""
     u = usage or Usage()
 
     def n(v):
@@ -226,7 +246,17 @@ def record_usage(conn, model: str, usage: Usage | None, *, new_question: bool) -
         "cache_read=cache_read+excluded.cache_read, requests=requests+1, questions=questions+excluded.questions",
         (current_month(), model or "unknown", n(u.input), n(u.output), n(u.cache_write), n(u.cache_read),
          1 if new_question else 0))
+    tokens = n(u.input) + n(u.output) + n(u.cache_write) + n(u.cache_read) if usage else n(estimated)
+    conn.execute("INSERT INTO ai_usage_daily(day,tokens) VALUES(?,?) "
+                 "ON CONFLICT(day) DO UPDATE SET tokens=tokens+excluded.tokens", (current_day(), tokens))
     conn.commit()
+
+
+def day_usage(conn) -> dict:
+    day, limit = current_day(), daily_limit()
+    row = conn.execute("SELECT tokens FROM ai_usage_daily WHERE day=?", (day,)).fetchone()
+    tokens = row[0] if row else 0
+    return {"date": day, "tokens": tokens, "limit": limit or None, "exhausted": bool(limit) and tokens >= limit}
 
 
 def month_usage(conn) -> dict:
@@ -239,12 +269,17 @@ def month_usage(conn) -> dict:
     budget = monthly_budget()
     return {"month": month, "spent_usd": round(spent, 4), "budget_usd": round(budget, 2) if budget else None,
             "questions": questions, "tokens": tokens, "model": model_name(),
-            "exhausted": bool(budget) and spent >= budget}
+            "exhausted": bool(budget) and spent >= budget, "day": day_usage(conn)}
 
 
 def budget_message(budget: float) -> str:
     return (f"The chat has used its budget for this month (${budget:.2f}). It comes back on the 1st, "
             "or raise MOVIENIGHT_AI_MONTHLY_BUDGET_USD.")
+
+
+def daily_message(limit: int) -> str:
+    return (f"The chat has reached its limit of {limit:,} tokens for today. It comes back at 00:00 UTC, "
+            "or raise MOVIENIGHT_AI_DAILY_TOKENS.")
 
 
 def _usage_conn(request: Request):
@@ -788,6 +823,18 @@ async def _budget_spent(request: Request, budget: float) -> bool:
     return bool(state["exhausted"])
 
 
+async def _day_full(request: Request, limit: int, needed: int) -> bool:
+    """Would a request of about `needed` tokens pass today's limit? Asked before every model request."""
+    if not limit:
+        return False
+    try:
+        state = await asyncio.to_thread(_db_call, request, day_usage)
+    except Exception as e:  # noqa: BLE001 - a broken meter must not take the chat down
+        log.warning("daily usage lookup failed: %s", type(e).__name__)
+        return False
+    return state["tokens"] + needed > limit
+
+
 async def _loop(request: Request, history: list[dict]) -> AsyncIterator[tuple[str, dict]]:
     model = model_name()
     budget = monthly_budget()
@@ -804,14 +851,15 @@ async def _loop(request: Request, history: list[dict]) -> AsyncIterator[tuple[st
     json_failures = 0
     try:
         turns = 0
+        day_limit = daily_limit()
 
-        async def record(turn) -> None:
+        async def record(turn, estimated: int = 0) -> None:
             """Count one API request (its tokens when the provider sent them: a failed one counts too)."""
             nonlocal counted
             try:
                 await asyncio.to_thread(_db_call, request, lambda c: record_usage(
                     c, (turn.model if turn else None) or model, turn.usage if turn else None,
-                    new_question=not counted))
+                    new_question=not counted, estimated=estimated))
                 counted = True
             except Exception as e:  # noqa: BLE001
                 log.warning("usage record failed: %s", type(e).__name__)
@@ -819,6 +867,14 @@ async def _loop(request: Request, history: list[dict]) -> AsyncIterator[tuple[st
         while turns < MAX_TURNS:
             if turns and await _budget_spent(request, budget):
                 yield "error", _error("chat.budget", budget_message(budget), budget=budget)
+                return
+            sent = backend.estimate()
+            if await _day_full(request, day_limit, sent + backend.max_tokens):
+                if counted:
+                    yield "error", _error("chat.daily", daily_message(day_limit), tokens=day_limit)
+                else:
+                    yield "text", {"delta": daily_message(day_limit), "code": "chat.daily",
+                                   "params": {"tokens": day_limit}}
                 return
             turns += 1
             turn = None
@@ -829,11 +885,12 @@ async def _loop(request: Request, history: list[dict]) -> AsyncIterator[tuple[st
                             yield "text", {"delta": item}
                         else:
                             turn = item
-                except BaseException:
-                    await asyncio.shield(record(turn))
+                except BaseException as e:
+                    # stopped or timed out half way: the provider already counted the input
+                    await asyncio.shield(record(turn, 0 if isinstance(e, Exception) else sent))
                     raise
                 json_failures = 0
-                await record(turn)
+                await record(turn, sent)
             except ValueError:
                 # tool input JSON the SDK could not parse at all: re-issue the turn (bounded)
                 json_failures += 1

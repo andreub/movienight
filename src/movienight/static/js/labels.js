@@ -29,6 +29,7 @@ function words(params = {}) {
   if (typeof out.rating === 'number') out.rating = one.format(out.rating);
   if (typeof out.votes === 'number') out.votes = compact.format(out.votes);
   if (out.decade != null) out.decade = decadeWord(out.decade);
+  if (typeof out.tokens === 'number') out.tokens = new Intl.NumberFormat(lang).format(out.tokens);
   if (typeof out.budget === 'number') out.budget = new Intl.NumberFormat(lang, { style: 'currency', currency: 'USD' }).format(out.budget);
   return out;
 }

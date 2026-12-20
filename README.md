@@ -566,6 +566,7 @@ provider work:
 | `MOVIENIGHT_AI_MODEL` | model id; required for `openai` (no default). The model must support streaming tool calls. |
 | `MOVIENIGHT_AI_PRICE_INPUT` / `_OUTPUT` | `openai` only: USD per 1M tokens for the spend estimate; default `0` (free tier) |
 | `MOVIENIGHT_AI_MAX_TOKENS` | `openai` only: reply cap per request, default `2048` (free tiers meter tokens per minute) |
+| `MOVIENIGHT_AI_DAILY_TOKENS` | tokens per UTC day, `0` = no limit. Default `100000` for `openai`, no limit for `anthropic` |
 
 The chat stays hidden until the chosen provider is fully configured; `GET /api/chat/status` names the
 missing variable (never a value). Example for Groq's free tier:
@@ -577,9 +578,15 @@ MOVIENIGHT_AI_API_KEY=gsk_...
 MOVIENIGHT_AI_MODEL=openai/gpt-oss-120b
 ```
 
-A free tier's own limits are the real cap there (Groq's free plan for that model: 30 requests/minute,
-1,000/day, 8K tokens/minute, 200K/day as of 2026-11; one question takes 2-5 requests). When they are hit,
+A free tier's own limits are the real cap there (Groq for that model: 10 requests/minute,
+100/day, 8K tokens/minute, 200K/day as of 2026-12; one question takes 2-5 requests). Groq counts them per
+organization, so every app with a key of the same account and the same model shares them. When they are hit,
 the chat says so and you try again later.
+
+`MOVIENIGHT_AI_DAILY_TOKENS` keeps MovieNight to a part of such a quota. Before each request the app adds an
+estimate of it (its text plus the reply cap) to the tokens used that UTC day, and does not send it if the total
+would pass the limit; Ask says so and works again at 00:00 UTC. Cached tokens count too. The Ask tab shows
+today's tokens.
 
 A monthly spending quota protects your tokens: `MOVIENIGHT_AI_MONTHLY_BUDGET_USD` (default `2.00`, `0` = no
 limit). Usage is counted per UTC month and priced from list prices (Claude models) or the

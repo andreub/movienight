@@ -180,7 +180,7 @@ const params = new URLSearchParams(location.search);
 const FRESH = params.get('mock') === 'fresh';
 const NOFB = params.get('mock') === 'nofb'; // no accuracy check or outcomes yet
 const NOCHAT = params.get('mock') === 'nochat'; // AI chat switched off
-const FREECHAT = params.get('mock') === 'free'; // AI chat on a free OpenAI-compatible tier (price 0)
+const FREECHAT = params.get('mock') === 'free'; // AI chat on a free OpenAI-compatible tier (price 0); &daily = its daily token limit is reached
 const JELLYFIN = params.get('mock') === 'jellyfin'; // Jellyfin is the media server
 const NOCOMPLETE = params.get('mock') === 'nocomplete'; // MOVIENIGHT_COMPLETIONIST=0: no Complete tab
 const JF_BASE = 'https://jellyfin.example.com';
@@ -731,7 +731,8 @@ export async function handle(method, path, p, body) {
         usage: params.get('mock') === 'budget'
           ? { month: '2026-11', spent_usd: 2.01, budget_usd: 2, questions: 61, tokens: 912000, model: 'claude-sonnet-5', exhausted: true }
           : FREECHAT
-            ? { month: '2026-11', spent_usd: 0, budget_usd: 2, questions: 9, tokens: 48700, model: 'openai/gpt-oss-120b', exhausted: false }
+            ? { month: '2026-11', spent_usd: 0, budget_usd: 2, questions: 9, tokens: 48700, model: 'openai/gpt-oss-120b', exhausted: false,
+                day: { date: '2026-11-16', tokens: params.has('daily') ? 100200 : 12300, limit: 100000, exhausted: params.has('daily') } }
             : { month: '2026-11', spent_usd: 0.0123, budget_usd: 2, questions: 14, tokens: 23400, model: 'claude-sonnet-5', exhausted: false },
       });
     case 'GET /api/profile':
