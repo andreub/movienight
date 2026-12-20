@@ -81,6 +81,22 @@ def test_replies_are_cached(tmp_path):
     assert sum(u["requests"] for u in again.data["usage"].values()) == n
 
 
+def test_another_split_covers_every_film_and_reuses_the_control(tmp_path):
+    hist, log = library(), []
+    rows = rec.loo_rows(hist)
+    a, b = exp.folds_of(len(rows)), exp.folds_of(len(rows), 1)
+    assert a != b == exp.folds_of(len(rows), 1) and sorted(i for f in b for i in f) == list(range(len(rows)))
+    ai = exp.Ai(tmp_path / "c.json", lambda: Fake(log))
+    asyncio.run(exp.run(hist, rows, ai))
+    n = len(log)
+    asyncio.run(exp.run(hist, rows, ai, 1))
+    new = log[n:]
+    assert new and all(tool == "submit_patterns" or prompt.startswith("Patterns:") for tool, prompt in new)
+    prompts = [p for tool, p in new if tool == "submit_patterns"]
+    for test, prompt in zip(b, prompts):
+        assert not [i for i in test if f"{rows[i][0].title} (" in prompt]
+
+
 def test_parse_scores_clamps_and_rejects():
     assert exp.parse_scores({"scores": [{"id": 1, "score": 99}, {"id": 2, "score": -5}, {"id": 9, "score": 1}]}, 2) == [1, -.5]
     for bad in (None, [], {"scores": [{"id": 1, "score": "high"}]}, {"scores": [{"id": True, "score": 1}]}):

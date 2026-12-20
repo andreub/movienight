@@ -17,6 +17,9 @@ Method, per cross-validation fold (the same split as `recommender.tune`):
 
 Each extra component's weight is chosen on the other folds. Replies are cached in --cache, so a run stopped
 by a rate limit continues where it was.
+
+One split can be luck: repeat with --split 1 and --split 2. The idea holds if the mean gain of the three
+splits is at least `MIN_CV_GAIN` and at least two of them pass (rule set before running the repeats).
 """
 from __future__ import annotations
 
@@ -210,8 +213,12 @@ def retry_after(e) -> float | None:
 
 
 # --------------------------------------------------------------------------- evaluation
-def folds_of(n: int) -> list[list[int]]:
-    return [[i for i in range(n) if i % rec.CV_FOLDS == f] for f in range(rec.CV_FOLDS)]
+def folds_of(n: int, split: int = 0) -> list[list[int]]:
+    """Split 0 is the one of `recommender.tune`; any other number shuffles the films with that seed."""
+    order = list(range(n))
+    if split:
+        random.Random(split).shuffle(order)
+    return [sorted(order[f::rec.CV_FOLDS]) for f in range(rec.CV_FOLDS)]
 
 
 def training_rows(history: list[rec.Hist], rows: list[tuple], test: list[int]) -> list[tuple]:
@@ -303,19 +310,22 @@ async def score(ai: Ai, kind: str, system: str, films: list[rec.Hist], patterns)
     return out
 
 
-async def run(history, rows, ai: Ai) -> tuple[dict, list]:
-    folds = folds_of(len(rows))
+async def run(history, rows, ai: Ai, split: int = 0) -> tuple[dict, list]:
+    folds, tag = folds_of(len(rows), split), f"/split{split}" if split else ""
     ai_s, control_s, found = [0.0] * len(rows), [0.0] * len(rows), []
     for f, test in enumerate(folds, 1):
         films = [rows[i][0] for i in test]
-        patterns = await ai.ask("patterns", PATTERNS_SYSTEM, PATTERNS_TOOL,
+        patterns = await ai.ask("patterns" + tag, PATTERNS_SYSTEM, PATTERNS_TOOL,
                                 patterns_prompt(training_rows(history, rows, test)), parse_patterns)
         found.append(patterns)
-        for i, s in zip(test, await score(ai, "scores", SCORES_SYSTEM, films, patterns)):
+        for i, s in zip(test, await score(ai, "scores" + tag, SCORES_SYSTEM, films, patterns)):
             ai_s[i] = s
-        for i, s in zip(test, await score(ai, "control", CONTROL_SYSTEM, films, None)):
-            control_s[i] = s
         print(f"fold {f}/{len(folds)} done", flush=True)
+    # the control knows nothing about the user, so its scores do not depend on the split: always ask in the
+    # batches of split 0 and the cache serves the other splits
+    for test in folds_of(len(rows)):
+        for i, s in zip(test, await score(ai, "control", CONTROL_SYSTEM, [rows[i][0] for i in test], None)):
+            control_s[i] = s
     base = rec._raw([v for _, v in rows], rec.DEFAULT_WEIGHTS)
     return evaluate(base, ai_s, control_s, [h.rating for h, _ in rows], folds), found
 
@@ -324,6 +334,7 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--db", default="/data/movienight.db")
     p.add_argument("--cache", type=Path, default=Path("/tmp/ai-taste-experiment.json"))
+    p.add_argument("--split", type=int, default=0, help="which way to split the films in folds (0 = as the app's tuning)")
     p.add_argument("--dry-run", action="store_true", help="print sizes and the number of calls; no AI calls")
     a = p.parse_args(argv)
     conn = sqlite3.connect(f"file:{a.db}?mode=ro", uri=True)
@@ -335,7 +346,7 @@ def main(argv=None) -> int:
     if len(rows) < rec.MIN_BACKTEST_FILMS:
         print(f"Only {len(rows)} rated films: at least {rec.MIN_BACKTEST_FILMS} are needed.")
         return 1
-    folds = folds_of(len(rows))
+    folds = folds_of(len(rows), a.split)
     if a.dry_run:
         sizes = [len(patterns_prompt(training_rows(history, rows, t))) for t in folds]
         batches = [[rows[i][0] for i in t[j:j + BATCH]] for t in folds for j in range(0, len(t), BATCH)]
@@ -348,13 +359,13 @@ def main(argv=None) -> int:
         return 1
     ai = Ai(a.cache)
     try:
-        res, found = asyncio.run(run(history, rows, ai))
+        res, found = asyncio.run(run(history, rows, ai, a.split))
     except Stopped as e:
         print(f"Stopped: {e}. Run it again to continue.")
         return 2
     cost = sum(chat.row_cost(chat.model_name(), u["input"], u["output"], u["cache_write"], u["cache_read"])
                for u in ai.data["usage"].values())
-    print(json.dumps({"result": res, "usage": ai.data["usage"], "cost_usd": round(cost, 4), "patterns": found},
+    print(json.dumps({"split": a.split, "result": res, "usage": ai.data["usage"], "cost_usd": round(cost, 4), "patterns": found},
                      indent=1, ensure_ascii=False))
     return 0
 
