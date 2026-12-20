@@ -96,6 +96,9 @@ export function stars(rating) {
     '★'.repeat(full) + (half ? '½' : ''));
 }
 
+// A 0-100 match score on the half-star scale of the ratings (49 -> 2.5), to show the two side by side.
+export const matchStars = (match) => Math.max(0.5, Math.round(match / 10) / 2);
+
 const nf = new Intl.NumberFormat(lang);
 export const num = (n) => (n == null ? '–' : nf.format(n));
 // Fixed decimals ("4.3", "4,3" in Spanish) and whole percentages ("45%", "45 %"), per locale.
