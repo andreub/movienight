@@ -631,7 +631,7 @@
  "taste.part.keyword": "Themes",
  "taste.part.language": "Language",
  "taste.part.similar": "Fans in common",
- "taste.predicted": "Predicted {n}",
+ "taste.predicted": "Predicted ",
  "taste.random": "Picking at random",
  "taste.rated": "Rated",
  "taste.spearman": "Across all of them its ranking agrees with yours at {rho}, {signal}. Zero would be pure chance; one would be a perfect match.",

@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { h, fill, icon, poster, stars, errorBox, num, ago, fixed, percent } from '../dom.js';
+import { h, fill, icon, poster, stars, matchStars, errorBox, num, ago, fixed, percent } from '../dom.js';
 import { t, has } from '../i18n.js';
 import { serverName } from '../status.js';
 import { genreName, genreList } from '../labels.js';
@@ -203,7 +203,7 @@ function outcomesView(fb) {
       h('div', { class: 'outcome__body' },
         h('p', { class: 'outcome__title' }, o.title, o.year ? h('span', { class: 'because__year', text: ` ${o.year}` }) : null),
         h('p', { class: 'outcome__line' },
-          t('taste.predicted', { n: Math.round(o.predicted) }),
+          t('taste.predicted'), stars(matchStars(o.predicted)),
           o.my_rating != null ? [t('taste.gave'), stars(o.my_rating)] : t('taste.notRated'),
           o.liked ? h('span', { class: 'liked', title: t('taste.liked') }, ' ', icon('heart'), h('span', { class: 'sr-only', text: t('taste.liked') })) : null)),
       h('span', { class: 'verdict', text: VERDICTS[o.verdict] || VERDICTS.pending })))));

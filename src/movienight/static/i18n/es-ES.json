@@ -631,7 +631,7 @@
  "taste.part.keyword": "Temas",
  "taste.part.language": "Idioma",
  "taste.part.similar": "Fans en común",
- "taste.predicted": "Previsto {n}",
+ "taste.predicted": "Previsto ",
  "taste.random": "Elegir al azar",
  "taste.rated": "Puntuadas",
  "taste.spearman": "En conjunto, su orden coincide con el tuyo en {rho}: {signal}. Cero sería puro azar; uno, una coincidencia perfecta.",
