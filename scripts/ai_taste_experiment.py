@@ -15,8 +15,9 @@ Method, per cross-validation fold (the same split as `recommender.tune`):
 3. a control scores the same films for general appeal, with no patterns: if that helps as much, the AI is
    adding a film's reputation, not this user's taste.
 
-Each extra component's weight is chosen on the other folds. Replies are cached in --cache, so a run stopped
-by a rate limit continues where it was.
+Each extra component's weight is chosen on the other folds. Replies are cached next to the database (the
+data volume, so they survive a new container): a run stopped by a rate limit continues where it was. Delete
+ai-taste-experiment.json when done.
 
 One split can be luck: repeat with --split 1 and --split 2. The idea holds if the mean gain of the three
 splits is at least `MIN_CV_GAIN` and at least two of them pass (rule set before running the repeats).
@@ -333,10 +334,11 @@ async def run(history, rows, ai: Ai, split: int = 0) -> tuple[dict, list]:
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--db", default="/data/movienight.db")
-    p.add_argument("--cache", type=Path, default=Path("/tmp/ai-taste-experiment.json"))
+    p.add_argument("--cache", type=Path, help="saved AI replies (default: ai-taste-experiment.json next to the database)")
     p.add_argument("--split", type=int, default=0, help="which way to split the films in folds (0 = as the app's tuning)")
     p.add_argument("--dry-run", action="store_true", help="print sizes and the number of calls; no AI calls")
     a = p.parse_args(argv)
+    cache = a.cache or Path(a.db).with_name("ai-taste-experiment.json")
     conn = sqlite3.connect(f"file:{a.db}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     cands, history = library.load_inputs(conn, None)
@@ -357,7 +359,7 @@ def main(argv=None) -> int:
     if usage["exhausted"]:
         print("The monthly AI budget is used up.")
         return 1
-    ai = Ai(a.cache)
+    ai = Ai(cache)
     try:
         res, found = asyncio.run(run(history, rows, ai, a.split))
     except Stopped as e:

@@ -97,6 +97,23 @@ def test_another_split_covers_every_film_and_reuses_the_control(tmp_path):
         assert not [i for i in test if f"{rows[i][0].title} (" in prompt]
 
 
+def test_replies_are_saved_next_to_the_database(tmp_path, monkeypatch):
+    import sqlite3
+    sqlite3.connect(tmp_path / "m.db").close()
+    used = []
+    monkeypatch.setattr(exp.library, "load_inputs", lambda conn, media: ([], library()))
+    monkeypatch.setattr(exp.chat, "month_usage", lambda conn: {"exhausted": False})
+
+    monkeypatch.setattr(exp, "Ai", lambda path: used.append(path))
+
+    async def run(*a):
+        raise exp.Stopped("enough")
+    monkeypatch.setattr(exp, "run", run)
+    assert exp.main(["--db", str(tmp_path / "m.db")]) == 2
+    assert exp.main(["--db", str(tmp_path / "m.db"), "--cache", str(tmp_path / "x.json")]) == 2
+    assert used == [tmp_path / "ai-taste-experiment.json", tmp_path / "x.json"]
+
+
 def test_parse_scores_clamps_and_rejects():
     assert exp.parse_scores({"scores": [{"id": 1, "score": 99}, {"id": 2, "score": -5}, {"id": 9, "score": 1}]}, 2) == [1, -.5]
     for bad in (None, [], {"scores": [{"id": 1, "score": "high"}]}, {"scores": [{"id": True, "score": 1}]}):
