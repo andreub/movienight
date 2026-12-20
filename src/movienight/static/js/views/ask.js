@@ -243,9 +243,10 @@ export function mount(root) {
     h('p', { class: 'help', text: serverName() === 'Plex' ? t('ask.help.servers', { server: serverName() }) : t('ask.help.server', { server: serverName() }) }),
     h('div', { class: 'starters' }, STARTERS.map((s) => h('button', { type: 'button', class: 'chip', onclick: () => send(s) }, s))));
 
-  // ---- usage (this month's estimated spend) ----
+  // ---- usage (today's tokens when limited, this month's estimated spend) ----
   const money = (n) => new Intl.NumberFormat(lang, { style: 'currency', currency: 'USD' }).format(Number(n));
   const count = (n) => (n >= 1e6 ? `${fixed(n / 1e6)}M` : n >= 1e3 ? `${fixed(n / 1e3)}K` : String(n));
+  const whole = (n) => (n % 1000 ? count(n) : count(n).replace(/[.,]0(?=K)/, '')); // a round limit: 100K, not 100.0K
   let provider = null;
   function paintUsage(u) {
     if (!alive || !u) return;
@@ -253,11 +254,14 @@ export function mount(root) {
     if (u.tokens) parts.push(t('ask.tokens', { n: count(u.tokens) }));
     // a free OpenAI-compatible tier costs nothing: show what it used, not "$0.00 of $2.00"
     if (!(provider === 'openai' && !u.spent_usd)) parts.unshift(u.budget_usd ? t('ask.spentOf', { spent: money(u.spent_usd), budget: money(u.budget_usd) }) : money(u.spent_usd));
+    const day = u.day?.limit ? { n: count(u.day.tokens), limit: whole(u.day.limit) } : null;
+    const month = t('ask.thisMonth', { parts: parts.join(' \u00b7 ') });
     usageLine.hidden = false;
-    usageLine.classList.toggle('is-exhausted', Boolean(u.exhausted));
+    usageLine.classList.toggle('is-exhausted', Boolean(u.exhausted || u.day?.exhausted));
     usageLine.textContent = u.exhausted
       ? t('ask.exhausted', { spent: money(u.spent_usd), budget: money(u.budget_usd) })
-      : t('ask.thisMonth', { parts: parts.join(' \u00b7 ') });
+      : u.day?.exhausted ? t('ask.exhaustedDay', day)
+        : day ? `${t('ask.today', day)} \u00b7 ${month}` : month;
   }
   const refreshUsage = () => api.chatStatus().then((c) => paintUsage(c.usage)).catch(() => {});
 

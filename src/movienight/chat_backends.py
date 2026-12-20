@@ -5,6 +5,7 @@ A backend owns its native message list and hides the provider's wire format from
     backend.start(system, tools, history)      tools in the Anthropic shape of chat.TOOLS
     async for item in backend.turn():          str = text delta; the last item is a Turn
     backend.add_tool_results([(call_id, content, is_error), ...])
+    backend.estimate()                         rough input tokens of the next turn
     await backend.close()
 
 Turn.stop is one of "end", "tools", "length", "refusal", "pause" (re-issue the turn as is).
@@ -17,6 +18,12 @@ from dataclasses import dataclass, field
 from typing import Any, AsyncIterator
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+CHARS_PER_TOKEN = 3.5
+
+
+def estimate_tokens(*parts: Any) -> int:
+    """Rough token count of what a request sends, from its length as JSON."""
+    return int(sum(len(json.dumps(p, ensure_ascii=False, default=str)) for p in parts) / CHARS_PER_TOKEN)
 
 
 @dataclass
@@ -84,6 +91,9 @@ class AnthropicBackend:
 
     def start(self, system: str, tools: list, history: list[dict]) -> None:
         self.system, self.tools, self.messages = system, tools, list(history)
+
+    def estimate(self) -> int:
+        return estimate_tokens(self.system, self.tools, self.messages)
 
     async def turn(self) -> AsyncIterator[str | Turn]:
         # A ValueError here (tool input JSON the SDK could not parse) propagates: the loop re-issues the turn.
@@ -158,6 +168,9 @@ class OpenAIBackend:
     def start(self, system: str, tools: list, history: list[dict]) -> None:
         self.tools = openai_tools(tools)
         self.messages = [{"role": "system", "content": system}, *history]
+
+    def estimate(self) -> int:
+        return estimate_tokens(self.tools, self.messages)
 
     async def turn(self) -> AsyncIterator[str | Turn]:
         stream = await self.client.chat.completions.create(

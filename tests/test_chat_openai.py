@@ -1,5 +1,7 @@
 """The OpenAI-compatible chat backend (MOVIENIGHT_AI_PROVIDER=openai), with a fake client. No network."""
+import asyncio
 import json
+from datetime import timedelta
 from types import SimpleNamespace as NS
 
 import httpx
@@ -76,7 +78,7 @@ class FakeOpenAI:
 @pytest.fixture
 def oa(client, monkeypatch):
     for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "MOVIENIGHT_AI_PRICE_INPUT", "MOVIENIGHT_AI_PRICE_OUTPUT",
-              "MOVIENIGHT_AI_MAX_TOKENS", "MOVIENIGHT_AI_MONTHLY_BUDGET_USD"):
+              "MOVIENIGHT_AI_MAX_TOKENS", "MOVIENIGHT_AI_MONTHLY_BUDGET_USD", "MOVIENIGHT_AI_DAILY_TOKENS"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("MOVIENIGHT_AI_PROVIDER", "openai")
     monkeypatch.setenv("MOVIENIGHT_AI_BASE_URL", BASE)
@@ -243,6 +245,7 @@ def test_served_model_is_recorded(oa, monkeypatch, clock):
 
 def test_price_zero_never_exhausts_budget(oa, monkeypatch, clock):
     monkeypatch.setenv("MOVIENIGHT_AI_MONTHLY_BUDGET_USD", "0.01")
+    monkeypatch.setenv("MOVIENIGHT_AI_DAILY_TOKENS", "0")
     fake = script(monkeypatch, [text_turn("hi", u=usage(5_000_000, 5_000_000))])
     post(oa)
     r, ev = post(oa)
@@ -271,6 +274,91 @@ def test_cost_by_provider(monkeypatch):
     assert chat.row_cost("claude-opus-5-5", 1_000_000, 1_000_000) == pytest.approx(24.0)  # old Claude rows keep PRICES
     monkeypatch.setenv("MOVIENIGHT_AI_PROVIDER", "anthropic")
     assert chat.row_cost("vendor/x", 1_000_000, 1_000_000) == pytest.approx(48.0)    # unchanged anthropic rule
+
+
+# ------------------------------------------------------------------ daily token limit
+
+def day_of(c):
+    return c.get("/api/chat/status").json()["usage"]["day"]
+
+
+def test_daily_limit_env(monkeypatch):
+    def lim(v, provider="openai"):
+        monkeypatch.setenv("MOVIENIGHT_AI_PROVIDER", provider)
+        monkeypatch.setenv("MOVIENIGHT_AI_DAILY_TOKENS", v)
+        return chat.daily_limit()
+
+    assert lim("") == lim("abc") == lim("-5") == lim("1.5") == 100_000
+    assert lim("0") == 0 and lim("50000") == 50_000
+    assert lim("", "anthropic") == 0 and lim("7000", "anthropic") == 7000
+
+
+def test_daily_limit_blocks_without_api_call_until_next_day(oa, monkeypatch, clock):
+    fake = script(monkeypatch, [text_turn("hi", u=usage(90_000, 10_000, cached=40_000))])
+    post(oa)
+    assert day_of(oa) == {"date": "2026-11-16", "tokens": 100_000, "limit": 100_000, "exhausted": True}
+    _, ev = post(oa)
+    assert len(fake.calls) == 1 and names(ev) == ["text", "done"]
+    assert ev[0][1]["code"] == "chat.daily" and ev[0][1]["params"] == {"tokens": 100_000}
+    assert "100,000 tokens" in ev[0][1]["delta"]
+    clock["now"] += timedelta(hours=12)         # 00:00 UTC
+    assert day_of(oa)["tokens"] == 0
+    _, ev = post(oa)
+    assert len(fake.calls) == 2 and ev[0][1]["delta"] == "hi"
+
+
+def test_daily_limit_counts_the_next_request_before_sending_it(oa, monkeypatch, clock):
+    # 98,000 used: under the limit, but the 2,048 reply cap alone would pass it
+    fake = script(monkeypatch, [text_turn("hi", u=usage(98_000, 0))])
+    post(oa)
+    assert day_of(oa)["exhausted"] is False
+    _, ev = post(oa)
+    assert len(fake.calls) == 1 and ev[0][1]["code"] == "chat.daily"
+
+
+def test_daily_limit_stops_a_question_between_turns(oa, monkeypatch, clock):
+    fake = script(monkeypatch, [tool_turn(("get_taste_profile", {}), u=usage(99_000, 100)), text_turn("done")])
+    _, ev = post(oa)
+    assert len(fake.calls) == 1
+    assert names(ev)[-2:] == ["error", "done"] and ev[-2][1]["code"] == "chat.daily"
+
+
+def test_daily_limit_zero_disables_it(oa, monkeypatch, clock):
+    monkeypatch.setenv("MOVIENIGHT_AI_DAILY_TOKENS", "0")
+    fake = script(monkeypatch, [text_turn("hi", u=usage(5_000_000, 0))])
+    post(oa)
+    post(oa)
+    assert len(fake.calls) == 2
+    assert day_of(oa)["limit"] is None and day_of(oa)["exhausted"] is False
+
+
+def test_daily_tokens_are_estimated_when_the_provider_sends_no_usage(oa, monkeypatch, clock):
+    script(monkeypatch, [text_turn("hi")])
+    post(oa)
+    assert day_of(oa)["tokens"] > 500           # system prompt and tools
+    assert rows(oa)[0]["input"] == 0            # the monthly figures keep only what the provider reported
+
+
+def test_rejected_request_does_not_count_towards_the_day(oa, monkeypatch, clock):
+    script(monkeypatch, [_status_error(openai.RateLimitError, 429)])
+    post(oa)
+    assert day_of(oa)["tokens"] == 0
+
+
+def test_stopped_answer_counts_towards_the_day(oa, monkeypatch, clock):
+    async def create(**kw):
+        raise asyncio.CancelledError
+
+    fake = script(monkeypatch, [[]])
+    fake.chat = NS(completions=NS(create=create))
+
+    async def ask():
+        async for _ in chat._loop(NS(app=oa.app, state=NS(), headers={}, cookies={}, query_params={}), U):
+            pass
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(ask())
+    assert day_of(oa)["tokens"] > 500
 
 
 # ------------------------------------------------------------------ configuration and status
