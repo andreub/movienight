@@ -232,6 +232,13 @@ MIGRATIONS = [
         expired INTEGER NOT NULL DEFAULT 0
     );
     """,
+    # 16: AI chat tokens per UTC day, all models together (MOVIENIGHT_AI_DAILY_TOKENS).
+    """
+    CREATE TABLE IF NOT EXISTS ai_usage_daily (
+        day TEXT PRIMARY KEY,           -- YYYY-MM-DD (UTC)
+        tokens INTEGER NOT NULL DEFAULT 0
+    );
+    """,
 ]
 
 # meta keys that belong to one media server type: removed when the app switches to the other one

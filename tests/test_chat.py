@@ -409,7 +409,8 @@ def test_status_payload_shape(chat_client, monkeypatch, clock):
     post(chat_client, U)
     u = chat_client.get("/api/chat/status").json()["usage"]
     assert u == {"month": "2026-11", "spent_usd": 0.0003, "budget_usd": 2.0, "questions": 1, "tokens": 1500,
-                 "model": "claude-opus-5-5", "exhausted": False}
+                 "model": "claude-opus-5-5", "exhausted": False,
+                 "day": {"date": "2026-11-16", "tokens": 1500, "limit": None, "exhausted": False}}
 
 
 def test_migration_5_on_existing_v4_db(tmp_path):

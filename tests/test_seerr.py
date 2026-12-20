@@ -366,7 +366,7 @@ def test_migration_15(tmp_path):
     path = tmp_path / "m.db"
     db.migrate(path)
     conn = sqlite3.connect(path)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 15
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS) >= 15
     cols = {r[1]: r for r in conn.execute("PRAGMA table_info(seerr_sessions)")}
     assert set(cols) == {"user_id", "cookie", "seerr_name", "connected_at", "expired"}
     assert cols["user_id"][5] == 1                                  # primary key
