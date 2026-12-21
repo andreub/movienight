@@ -371,3 +371,15 @@ def test_rewatch_pick_prefers_loved_over_thumb_up():
     rng = random.Random(7)
     wins = sum(queries.pick([loved, thumb], set(), rng, rewatch=True)[0].id == 1 for _ in range(300))
     assert wins > 0.58 * 300
+
+
+def test_animation_filter():
+    hist, cands = world()
+    cands[0].meta["genres"] = ["Animation", "Drama"]            # Neon Demon (21)
+    ids = lambda **kw: {c.id for c in queries.apply_filters(cands, queries.Filters(**kw), {})}
+    both = ids()
+    assert 21 in both
+    assert ids(animation="only") == {21}
+    assert ids(animation="exclude") == both - {21}
+    # unlike the genre filter, the animation one still applies when facets skip genres
+    assert 21 not in {c.id for c in queries.apply_filters(cands, queries.Filters(animation="exclude"), {}, skip_genre=True)}

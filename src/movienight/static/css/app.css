@@ -214,7 +214,7 @@ main > .tonight { max-width: none; }
 .chip--small { padding: 0 14px; font-size: .875rem; }
 .chip__count { color: var(--muted); font-size: .8125rem; }
 .chip[aria-pressed="true"] .chip__count { color: var(--ink-3); }
-/* on narrow phones the watchlist toggle keeps only its icon (label stays for screen readers) */
+/* on narrow phones the watchlist/rewatch toggles and the animation chip keep only their icon (label stays for screen readers) */
 @media (max-width: 479px) {
   .filters .seg { flex: 1 1 auto; }
   .filters .seg__item { flex: 1; min-width: 0; }
@@ -222,6 +222,7 @@ main > .tonight { max-width: none; }
   .filters .seg__item span { display: block; overflow: hidden; text-overflow: ellipsis; line-height: 38px; text-align: center; }
   .filters .chip--toggle { padding: 0; width: 46px; justify-content: center; }
   .filters .chip--toggle .chip__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .filters .chip--iconnarrow .chip__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   /* keep Play within reach on a phone; every reason is in the detail sheet */
   .pick__reasons .reason:nth-child(n+3) { display: none; }
 }
@@ -684,6 +685,9 @@ button.menu__item { width: 100%; background: none; border: 0; text-align: left; 
   .filters .timectl { flex: 1 1 auto; }
   .filters .timectl > .chip { width: 100%; padding: 0 14px; gap: 8px; }
   .chip--time .icon--end { margin-left: auto; }
+  /* the animation chip is icon + chevron only: stay compact instead of stretching like the duration chip */
+  .filters .timectl:has(> .chip--iconnarrow) { flex: 0 0 auto; }
+  .filters .timectl > .chip.chip--iconnarrow { width: auto; gap: 6px; padding: 0 12px; }
 }
 
 /* ---------- thumbs ---------- */
