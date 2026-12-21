@@ -10,7 +10,7 @@ from typing import Literal
 
 import httpx
 
-from . import completion, i18n, jellyfin, letterboxd as lb, library, plex, plex_history, seenpush, servers
+from . import ai_taste, completion, i18n, jellyfin, letterboxd as lb, library, plex, plex_history, seenpush, servers
 from .config import Config, login_key
 from .db import client_id, connect, get_meta, set_meta
 from .tmdb import Tmdb, TmdbError
@@ -618,8 +618,22 @@ class SyncManager:
 
     async def stage_profile(self) -> None:
         await asyncio.to_thread(self._refresh_model)
+        await self._ai_taste()
         self.engine.invalidate()
         await asyncio.to_thread(self.engine.get)
+
+    async def _ai_taste(self) -> None:
+        """The daily AI taste job (#125). Off unless MOVIENIGHT_AI_TASTE is set; never raises."""
+        conn = connect(self.cfg.db_path)
+        try:
+            status = await ai_taste.run_job(conn, self.media)
+            log.info("AI taste job: %s", status)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            log.exception("AI taste job")
+        finally:
+            conn.close()
 
     def _refresh_model(self) -> None:
         """Backtest + weight tuning, then freeze outcomes (runs in a worker thread)."""

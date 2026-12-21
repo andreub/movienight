@@ -384,10 +384,13 @@ def component_values(feats: dict, meta: dict, tmdb_id: int | None, table_of, idf
 
 
 def score_candidates(history: list[Hist], cands: list[Cand], prof: Profile | None = None,
-                     now: datetime | None = None, weights: dict | None = None) -> Profile:
+                     now: datetime | None = None, weights: dict | None = None,
+                     ai_scores: dict[int, float] | None = None, ai_weight: float = 0.0) -> Profile:
     """Fill `raw`, `comps` and `match` on every candidate. Returns the profile used.
 
     `weights` overrides `DEFAULT_WEIGHTS` (missing keys fall back to the defaults).
+    `ai_scores` maps candidate ids to the AI taste score (-1..1); with `ai_weight` it adds an "ai" component.
+    Without both, no "ai" component is added and the ranking is unchanged.
     """
     now = now or datetime.now(timezone.utc)
     w = {**DEFAULT_WEIGHTS, **(weights or {})}
@@ -411,6 +414,8 @@ def score_candidates(history: list[Hist], cands: list[Cand], prof: Profile | Non
         if c.vote and c.my_rating is None:
             vote = vote_boost(c.vote)
         comps["vote"] = (vote, None)
+        if ai_scores and ai_weight:
+            comps["ai"] = (ai_weight * ai_scores.get(c.id, 0.0), None)
         c.comps = comps
         c.raw = sum(v for v, _ in comps.values())
     calibrate(cands)

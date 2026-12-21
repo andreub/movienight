@@ -268,9 +268,18 @@ def load_inputs(conn: sqlite3.Connection, media=None) -> tuple[list, list]:
 def load_state(conn: sqlite3.Connection, media=None) -> State:
     media = media or servers.PLEX
     now = datetime.now(timezone.utc)
+    from . import ai_taste  # late: ai_taste imports this module
+
     cands, history = load_inputs(conn, media)
     weights = load_weights(conn)
-    profile = rec.score_candidates(history, cands, now=now, weights=weights)
+    ai_by_key, ai_weight = ai_taste.adopted_scores(conn)
+    ai_scores = {}
+    for c in cands:
+        key = feedback_key(c.tmdb_id, c.dkey)
+        if key in ai_by_key:
+            ai_scores[c.id] = ai_by_key[key]
+    profile = rec.score_candidates(history, cands, now=now, weights=weights,
+                                   ai_scores=ai_scores, ai_weight=ai_weight)
     store_predictions(conn, cands, profile)
     by_id = {c.id: c for c in cands}
     for h in profile.vote_hists:            # synthetic entries of voted library films ("because" lists them)

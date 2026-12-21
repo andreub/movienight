@@ -239,6 +239,20 @@ MIGRATIONS = [
         tokens INTEGER NOT NULL DEFAULT 0
     );
     """,
+    # 17: AI taste job (#125): cached replies by request hash, and the AI score of each film per patterns version
+    """
+    CREATE TABLE IF NOT EXISTS ai_taste_replies (
+        key TEXT PRIMARY KEY,           -- sha256 of [model, system, tool, prompt]
+        reply TEXT NOT NULL,            -- the tool arguments as sent
+        created TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS ai_taste_scores (
+        film_key TEXT NOT NULL,         -- feedback_key of the film (tmdb:N or dkey)
+        version TEXT NOT NULL,          -- version of the patterns it was scored with
+        score REAL NOT NULL,            -- -1..1
+        PRIMARY KEY (film_key, version)
+    );
+    """,
 ]
 
 # meta keys that belong to one media server type: removed when the app switches to the other one
