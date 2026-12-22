@@ -621,7 +621,8 @@ least 0.02 and an improvement in 3 of 5 folds). Otherwise it has no effect.
   dismissed pattern is kept out of the scoring: the scores made with it stop being used at once (the AI
   component is off until the next daily run scores the remaining patterns again) and the job does not use it again while it stays
   dismissed. The validation keeps the gain of the full pattern set until the next validation.
-  Hidden when the job is off or has no provider, with a line saying how to turn it on.
+  With the job off (the default) or without a provider the section does not appear at all, no AI request is
+  made and the ranking has no AI component.
   - API (signed-in user, like the rest): `GET /api/ai-taste` → `{"enabled", "reason" ("off" | "provider" | null),
     "patterns": [{"id", "direction", "pattern"}], "patterns_at", "validation": {"at", "gain", "fold_gains", "weight",
     "adopted"} | null, "in_use"}`; `POST /api/ai-taste/patterns/{id}/dismiss` → the same state. 409 `ai_taste.off` when

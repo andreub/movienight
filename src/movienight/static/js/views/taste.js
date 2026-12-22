@@ -18,7 +18,7 @@ export function mount(root) {
       const p = await api.profile();
       if (!alive) return;
       const knows = h('div', { class: 'knows' }, h('div', { class: 'skel skel--block' }));
-      const ai = h('div', { class: 'knows__ai' }, h('div', { class: 'skel skel--block' }));
+      const ai = h('div', { class: 'knows__ai' });   // stays empty while the AI taste job is off (the default)
       const show = (items) => { if (alive) fill(knows, ...items, ai); };
       fill(page, ...render(p, knows));
       loadAi(ai, () => alive);
@@ -130,16 +130,14 @@ async function loadAi(box, alive) {
   try {
     const s = await api.aiTaste();
     if (alive()) draw(s);
-  } catch (err) {
-    if (alive()) fill(box, errorBox(err, () => loadAi(box, alive)));
+  } catch {
+    // an optional section: a failure here leaves it out instead of showing an error on the Taste page
   }
 }
 
 function aiView(s, onDismiss) {
   if (!s) return [];
-  if (!s.enabled) {
-    return [h('p', { class: 'knows__empty', text: t(s.reason === 'off' ? 'ai.taste.off' : 'ai.taste.noProvider') })];
-  }
+  if (!s.enabled) return [];   // off (the default) or no provider: no section at all
   const v = s.validation;
   const folds = (v?.fold_gains || []).filter((g) => g > 0).length;
   const gain = v?.gain != null ? (v.gain > 0 ? '+' : '') + fixed(v.gain, 3) : '–';
