@@ -253,6 +253,13 @@ MIGRATIONS = [
         PRIMARY KEY (film_key, version)
     );
     """,
+    # 18: AI taste patterns the user dismissed (#125, UI): by pattern id, a hash of its direction and text
+    """
+    CREATE TABLE IF NOT EXISTS ai_taste_dismissed (
+        pattern_id TEXT PRIMARY KEY,    -- ai_taste.pattern_id()
+        created TEXT NOT NULL
+    );
+    """,
 ]
 
 # meta keys that belong to one media server type: removed when the app switches to the other one

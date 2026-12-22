@@ -26,7 +26,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
-from . import auth, cast, chat, completion, db, i18n, jellyfin, letterboxd as lb, library, plex, queries, seenpush, seerr, servers, tags as lbtags, version
+from . import ai_taste, auth, cast, chat, completion, db, i18n, jellyfin, letterboxd as lb, library, plex, queries, seenpush, seerr, servers, tags as lbtags, version
 from .config import Config, login_key
 from .sync import JELLYFIN_SIGN_IN, JELLYFIN_UNSET, SyncManager, history_token, plex_token, tmdb_counts
 from .util import now_iso, safe_error
@@ -1617,6 +1617,27 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
         finally:
             c.close()
         return library.profile_json(st, model, tx)
+
+    # ---- AI taste patterns (#125): GET the state, dismiss one pattern
+    @app.get("/api/ai-taste")
+    def ai_taste_status():
+        c = conn()
+        try:
+            return ai_taste.status(c)
+        finally:
+            c.close()
+
+    @app.post("/api/ai-taste/patterns/{pattern_id}/dismiss")
+    def ai_taste_dismiss(pattern_id: str):
+        if ai_taste.unavailable():
+            return JSONResponse({"detail": "AI taste analysis is off", "code": "ai_taste.off"}, status_code=409)
+        c = conn()
+        try:
+            return ai_taste.dismiss(c, pattern_id)
+        except ai_taste.NotFound:
+            return JSONResponse({"detail": "No such pattern", "code": "ai_taste.unknown"}, status_code=404)
+        finally:
+            c.close()
 
     # ---- images
     @app.get("/api/image/{movie_id}/{kind}")

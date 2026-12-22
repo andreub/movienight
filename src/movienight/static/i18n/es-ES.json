@@ -708,5 +708,21 @@
  "vote.note.love": "Una de tus favoritas.",
  "vote.note.up": "Te ha gustado.",
  "vote.up": "Más como esta",
- "wordmark.aria": "MovieNight, la peli de esta noche"
+ "wordmark.aria": "MovieNight, la peli de esta noche",
+ "apiError.ai_taste.off": "El análisis de gustos con IA está desactivado",
+ "apiError.ai_taste.unknown": "No existe ese patrón",
+ "ai.taste.h": "Patrones que encontró la IA",
+ "ai.taste.help": "Patrones de gusto del análisis diario con IA, en palabras sencillas. Solo cuentan en el ranking si en una prueba predicen mejor tus notas.",
+ "ai.taste.likes": "Le gusta",
+ "ai.taste.dislikes": "No le gusta",
+ "ai.taste.dismiss": "Descartar",
+ "ai.taste.dismissLabel": "Descartar patrón: {pattern}",
+ "ai.taste.none": "No hay patrones que mostrar.",
+ "ai.taste.at": "Encontrados {ago}.",
+ "ai.taste.inUse": "En uso: mejoró la predicción en {folds} de {n} pruebas (ganancia media {gain}).",
+ "ai.taste.notUsed": "No en uso: la última prueba no mejoró la predicción (ganancia media {gain}).",
+ "ai.taste.waiting": "Aún no en uso: los patrones se vuelven a puntuar en la siguiente ejecución diaria.",
+ "ai.taste.untested": "Aún sin probar. La prueba se hace una vez al día tras una sincronización, cuando hay suficientes pelis puntuadas.",
+ "ai.taste.off": "El análisis de gustos con IA está desactivado. Para activarlo, pon MOVIENIGHT_AI_TASTE=1 y configura un proveedor de IA.",
+ "ai.taste.noProvider": "El análisis de gustos con IA necesita un proveedor de IA. Configura uno y pon MOVIENIGHT_AI_TASTE=1."
 }

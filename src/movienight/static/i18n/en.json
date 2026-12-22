@@ -708,5 +708,21 @@
  "vote.note.love": "A favourite.",
  "vote.note.up": "You liked it.",
  "vote.up": "More like this",
- "wordmark.aria": "MovieNight, tonight's pick"
+ "wordmark.aria": "MovieNight, tonight's pick",
+ "apiError.ai_taste.off": "AI taste analysis is off",
+ "apiError.ai_taste.unknown": "No such pattern",
+ "ai.taste.h": "Patterns the AI found",
+ "ai.taste.help": "Taste patterns from the daily AI analysis, in plain words. They count in the ranking only when they predict your ratings better in a test.",
+ "ai.taste.likes": "Likes",
+ "ai.taste.dislikes": "Doesn't like",
+ "ai.taste.dismiss": "Dismiss",
+ "ai.taste.dismissLabel": "Dismiss pattern: {pattern}",
+ "ai.taste.none": "No patterns to show.",
+ "ai.taste.at": "Found {ago}.",
+ "ai.taste.inUse": "In use: it improved the prediction in {folds} of {n} tests (mean gain {gain}).",
+ "ai.taste.notUsed": "Not in use: the last test did not improve the prediction (mean gain {gain}).",
+ "ai.taste.waiting": "Not in use yet: the patterns are scored again on the next daily run.",
+ "ai.taste.untested": "Not tested yet. The test runs once a day after a sync, once there are enough rated films.",
+ "ai.taste.off": "AI taste analysis is off. To turn it on, set MOVIENIGHT_AI_TASTE=1 and configure an AI provider.",
+ "ai.taste.noProvider": "AI taste analysis needs an AI provider. Configure one, then set MOVIENIGHT_AI_TASTE=1."
 }

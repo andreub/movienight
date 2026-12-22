@@ -725,6 +725,8 @@ export async function handle(method, path, p, body) {
       return FRESH ? err(409, 'Import your Letterboxd history first.', 'lb.missing') : ok(feedback());
     case 'GET /api/me':
       return ok({ auth: false, name: null });
+    case 'GET /api/ai-taste':
+      return ok({ enabled: false, reason: 'off', patterns: [], patterns_at: null, validation: null, in_use: false });
     case 'GET /api/chat/status':
       return ok({
         enabled: !NOCHAT, provider: FREECHAT ? 'openai' : 'anthropic', model: FREECHAT ? 'openai/gpt-oss-120b' : 'claude-sonnet-5',

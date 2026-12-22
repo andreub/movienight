@@ -840,6 +840,17 @@ html.kb-open .composer { bottom: var(--kb); padding-bottom: 8px; }
 .bars__name { font-size: .9375rem; line-height: 1.2; }
 .knows__weights { margin-top: -4px; }
 .knows__outcomes { display: grid; gap: 12px; margin-top: 8px; }
+.knows__ai-patterns { display: grid; gap: 10px; margin-top: 8px; }
+.patterns { display: grid; gap: 8px; }
+.pattern { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 8px 12px; border-radius: var(--r-m); background: var(--ink-2); }
+.pattern__dir { font-size: .8125rem; font-weight: 700; color: var(--muted); white-space: nowrap; }
+.pattern--dislikes .pattern__dir { color: var(--curtain); }
+.pattern--likes .pattern__dir { color: var(--ok); }
+.pattern__text { overflow-wrap: anywhere; }
+@media (max-width: 479px) {
+  .pattern { grid-template-columns: minmax(0, 1fr) auto; }
+  .pattern__dir { grid-column: 1 / -1; }
+}
 .outcomes { display: grid; gap: 8px; }
 .outcome { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 8px 12px 8px 8px; border-radius: var(--r-m); background: var(--ink-2); }
 .outcome__title { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
