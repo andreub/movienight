@@ -3,6 +3,7 @@
 // poster row in release order. D-pad: Left/Right walk the films, OK opens the film's side panel (the detail sheet
 // with Play for one in the library; for a seen or missing one, its info, the four verdicts and Unmark),
 // Down/Up move to the next/previous saga with a slide. Up on the first saga leaves for the tabs (tvnav.js).
+// With films to request in Seerr, Up stops first at that button (OK asks for them); Down goes back to the films.
 // The TV app always gets this layout. In a browser it is the "Screen" layout of Complete (`web: true`), without the
 // TV mode of tvnav.js: a click opens a film, the arrows beside the dots, the wheel (one saga per gesture) and a
 // vertical swipe change saga, and the arrow keys and Enter work as on the remote while nothing else has the keys.
@@ -13,7 +14,7 @@
 import { api } from '../api.js';
 import { h, fill, icon, poster, hueOf, errorBox, announce, isTyping } from '../dom.js';
 import { GROUP_EVENT } from '../state.js';
-import { openSagaFilm, KINDS, storedKind, storeKind, chipKind, kindOfKey } from './complete.js';
+import { openSagaFilm, requestButton, KINDS, storedKind, storeKind, chipKind, kindOfKey } from './complete.js';
 import { seerrEnabled, requestBadges } from '../seerr.js';
 import { t } from '../i18n.js';
 import { groupReason } from '../labels.js';
@@ -165,7 +166,9 @@ export function mountTv(root, { web = false, toolbar = null, target = null } = {
         }, h('span', { class: 'cprog__fill', style: { width: `${pct}%` } })),
         h('span', { class: 'ctv__count' }, h('strong', { text: String(g.seen) }), t('complete.progress.of', { total: g.total }),
           g.available ? h('span', { class: 'cprog__avail', text: ` · ${t('complete.progress.avail', { n: g.available })}` }) : null),
-        groupReason(g) ? h('span', { class: 'ctv__why', text: groupReason(g), title: groupReason(g), 'aria-label': groupReason(g) }) : null),
+        groupReason(g) ? h('span', { class: 'ctv__why', text: groupReason(g), title: groupReason(g), 'aria-label': groupReason(g) }) : null,
+        // it goes away once all are requested: back to the films
+        requestButton(g, () => currentTile()?.focus({ preventScroll: true }))),
       caption,
       row),
     h('p', { class: 'ctv__hint', 'aria-hidden': 'true' },
@@ -217,6 +220,7 @@ export function mountTv(root, { web = false, toolbar = null, target = null } = {
     } else {
       fill(stage, next);
     }
+    next.querySelector('.cgroup__req')?.paint();
     paintDots();
     el.scrollTop = 0; // never left scrolled (overflow: clip in CSS; this covers engines without it)
     const tiles = [...next.querySelectorAll('.ctv__film')];
@@ -264,10 +268,27 @@ export function mountTv(root, { web = false, toolbar = null, target = null } = {
     }
   }
 
+  // Up from the films (or from the request button): the previous group; on the first one the kind chips (the current
+  // one), where Up again leaves for the tabs (tvnav.js).
+  function goUp(e) {
+    if (index > 0) { e.preventDefault(); show(index - 1, -1); return; }
+    const on = chips.find((c) => c.getAttribute('aria-pressed') === 'true' && !c.hidden) || shownChips()[0];
+    if (on) { e.preventDefault(); on.focus({ preventScroll: true }); }
+  }
+
+  // On the request button: Down returns to the films, Up goes on as from them, Left/Right stay; OK is its own click.
+  function requestKey(e) {
+    if (e.key === 'ArrowUp') goUp(e);
+    else if (e.key === 'ArrowDown') { e.preventDefault(); currentTile()?.focus({ preventScroll: true }); }
+    else if (ARROWS.has(e.key)) e.preventDefault();
+  }
+
   function onKey(e) {
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || document.querySelector('dialog[open]')) return;
     const chip = document.activeElement?.closest?.('.ctv__kinds .chip');
     if (chip && kinds.contains(chip)) { chipKey(e, chip); return; }
+    const request = screen?.querySelector('.cgroup__req:not([hidden])');
+    if (request && document.activeElement === request) { requestKey(e); return; }
     let film = document.activeElement?.closest?.('.ctv__film');
     if (!film || !screen?.contains(film)) {
       if (!ARROWS.has(e.key) && e.key !== 'Enter') return;
@@ -285,13 +306,11 @@ export function mountTv(root, { web = false, toolbar = null, target = null } = {
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
       if (index + 1 < groups.length) show(index + 1, 1);
-    } else if (e.key === 'ArrowUp' && index > 0) {
+    } else if (e.key === 'ArrowUp' && request) {
       e.preventDefault();
-      show(index - 1, -1);
+      request.focus({ preventScroll: true });
     } else if (e.key === 'ArrowUp') {
-      // Up on the first group: the kind chips (on the current one); Up again leaves for the tabs (tvnav.js)
-      const on = chips.find((c) => c.getAttribute('aria-pressed') === 'true' && !c.hidden) || shownChips()[0];
-      if (on) { e.preventDefault(); on.focus({ preventScroll: true }); }
+      goUp(e);
     }
   }
   document.addEventListener('keydown', onKey);

@@ -3,12 +3,14 @@
 plex.tv and Seerr are mock transports: no real instance is ever contacted."""
 import json
 import sqlite3
+from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+import movienight
 from movienight import db, seerr
 from movienight.app import create_app
 from movienight.config import Config
@@ -34,6 +36,7 @@ class Fake:
         self.media_fail: int | None = None
         self.request_answer = (201, {"id": 1, "status": 1, "media": {"status": 2}})
         self.request_bodies: list[dict] = []
+        self.request_by_id: dict[int, tuple[int, dict]] = {}   # a film's own answer, else request_answer
         self.cookies: list[str | None] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -68,7 +71,7 @@ class Fake:
                                                           "results": len(self.media)}, "results": page})
         if request.method == "POST" and path == "/api/v1/request":
             self.request_bodies.append(json.loads(request.content))
-            code, body = self.request_answer
+            code, body = self.request_by_id.get(self.request_bodies[-1]["mediaId"], self.request_answer)
             return httpx.Response(code, json=body)
         return httpx.Response(404)
 
@@ -319,6 +322,118 @@ def test_request_needs_a_connection(sc, fake):
     assert not fake.request_bodies
 
 
+# ---- bulk requests: POST /api/seerr/requests
+
+def bulk(c, ids):
+    return c.post("/api/seerr/requests", json={"tmdb_ids": ids})
+
+
+def results_of(r):
+    assert r.status_code == 200, r.text
+    return [(x["tmdb_id"], x["result"]) for x in r.json()["results"]]
+
+
+def test_bulk_requests_every_film_in_turn(sc, fake):
+    connected(sc)
+    r = bulk(sc, [1, 2, 3])
+    assert results_of(r) == [(1, "requested"), (2, "requested"), (3, "requested")]
+    assert r.json()["results"][0] == {"tmdb_id": 1, "result": "requested", "status": "requested"}
+    assert r.json()["stopped"] is None
+    assert fake.request_bodies == [{"mediaType": "movie", "mediaId": i} for i in (1, 2, 3)]
+    assert fake.cookies[-1] == f"connect.sid={COOKIE}"
+
+
+def test_bulk_skips_films_already_requested_or_available(sc, fake):
+    connected(sc)
+    fake.media = [{"mediaType": "movie", "tmdbId": 2, "status": 2}, {"mediaType": "movie", "tmdbId": 3, "status": 5},
+                  {"mediaType": "movie", "tmdbId": 4, "status": 4}]
+    r = bulk(sc, [1, 2, 3, 4])
+    assert results_of(r) == [(1, "requested"), (2, "skipped_already_requested"), (3, "skipped_available"),
+                             (4, "skipped_available")]
+    assert fake.request_bodies == [{"mediaType": "movie", "mediaId": 1}]
+
+
+def test_bulk_409_is_already_requested(sc, fake):
+    connected(sc)
+    fake.request_by_id[2] = (409, {"message": "Request for this media already exists."})
+    assert results_of(bulk(sc, [1, 2, 3])) == [(1, "requested"), (2, "skipped_already_requested"), (3, "requested")]
+
+
+def test_bulk_stops_when_the_session_expired(sc, fake):
+    connected(sc)
+    fake.request_by_id[2] = (401, {"message": "Unauthorized"})
+    r = bulk(sc, [1, 2, 3, 4])
+    assert results_of(r) == [(1, "requested"), (2, "error"), (3, "not_attempted"), (4, "not_attempted")]
+    assert r.json()["results"][1]["code"] == "seerr.expired"
+    assert r.json()["stopped"] == "seerr.expired"
+    assert [b["mediaId"] for b in fake.request_bodies] == [1, 2]     # 3 and 4 never sent
+    assert row(sc)["expired"] == 1
+
+
+def test_bulk_stops_when_the_account_cannot_request(sc, fake):
+    connected(sc)
+    fake.request_by_id[1] = (403, {"message": "Forbidden"})
+    r = bulk(sc, [1, 2])
+    assert results_of(r) == [(1, "error"), (2, "not_attempted")]
+    assert r.json()["stopped"] == "seerr.cannotRequest"
+    assert [b["mediaId"] for b in fake.request_bodies] == [1]
+    assert row(sc)["expired"] == 0
+
+
+def test_bulk_other_errors_go_on(sc, fake):
+    connected(sc)
+    fake.request_by_id[2] = (500, {"message": "boom"})
+    r = bulk(sc, [1, 2, 3])
+    assert results_of(r) == [(1, "requested"), (2, "error"), (3, "requested")]
+    assert r.json()["results"][1]["code"] == "seerr.error"
+    assert r.json()["stopped"] is None
+
+
+def test_bulk_drops_duplicate_ids(sc, fake):
+    connected(sc)
+    assert results_of(bulk(sc, [5, 5, 6, 5])) == [(5, "requested"), (6, "requested")]
+    assert len(fake.request_bodies) == 2
+
+
+def test_bulk_stops_before_requesting_when_statuses_fail(sc, fake):
+    connected(sc)
+    fake.media_fail = 500
+    assert bulk(sc, [1, 2]).status_code == 502
+    assert not fake.request_bodies
+
+
+def test_bulk_session_expired_before_any_request(sc, fake):
+    connected(sc)
+    fake.media_fail = 401
+    assert bulk(sc, [1]).status_code == 409
+    assert not fake.request_bodies
+    assert bulk(sc, [1]).status_code == 409                       # still expired: nothing sent
+
+
+def test_bulk_needs_a_connection(sc, fake):
+    assert bulk(sc, [1]).status_code == 409
+    assert not fake.seerr_calls("/request") and not fake.seerr_calls("/media")
+
+
+@pytest.mark.parametrize("body", [
+    {}, {"tmdb_ids": []}, {"tmdb_ids": "603"}, {"tmdb_ids": [603, "604"]}, {"tmdb_ids": [603.0]},
+    {"tmdb_ids": [603.5]}, {"tmdb_ids": [True]}, {"tmdb_ids": [0]}, {"tmdb_ids": [-1]},
+    {"tmdb_ids": [2**63]}, {"tmdb_ids": [None]}, {"tmdb_ids": [[603]]}, {"tmdb_ids": list(range(1, 102))},
+    {"ids": [603]},
+])
+def test_bulk_rejects_bad_input(sc, fake, body):
+    connected(sc)
+    n = len(fake.calls)
+    assert sc.post("/api/seerr/requests", json=body).status_code == 422, body
+    assert len(fake.calls) == n                                   # nothing reaches Seerr
+
+
+def test_bulk_accepts_a_hundred(sc, fake):
+    connected(sc)
+    assert len(bulk(sc, list(range(1, 101))).json()["results"]) == 100
+    assert len(fake.request_bodies) == 100
+
+
 # ---- disconnect, sign-in, off switch, config, migration
 
 def test_disconnect(sc, fake):
@@ -339,6 +454,7 @@ def test_routes_need_a_sign_in_when_login_is_on(tmp_path, fake):
                              ("GET", "/api/seerr/callback?pin=1"), ("DELETE", "/api/seerr/session"),
                              ("GET", "/api/seerr/statuses?tmdb=1"), ("POST", "/api/seerr/request/1")]:
             assert c.request(method, path).status_code == 401, path
+        assert c.post("/api/seerr/requests", json={"tmdb_ids": [1]}).status_code == 401
     assert not fake.calls
 
 
@@ -350,6 +466,7 @@ def test_feature_disabled_when_url_unset(client):
                          ("DELETE", "/api/seerr/session"), ("GET", "/api/seerr/statuses?tmdb=1"),
                          ("POST", "/api/seerr/request/1")]:
         assert client.request(method, path).status_code == 404, path
+    assert client.post("/api/seerr/requests", json={"tmdb_ids": [1]}).status_code == 404
 
 
 def test_config_from_env(monkeypatch):
@@ -372,3 +489,17 @@ def test_migration_15(tmp_path):
     assert cols["user_id"][5] == 1                                  # primary key
     conn.execute("INSERT INTO seerr_sessions(user_id, cookie, connected_at) VALUES('u', 'c', 'now')")
     assert conn.execute("SELECT expired FROM seerr_sessions").fetchone()[0] == 0
+
+
+def test_request_buttons_use_the_seerr_logo():
+    static = Path(movienight.__file__).parent / "static"
+    assert (static / "seerr.svg").read_text().startswith("<svg")
+    assert "/static/seerr.svg" in (static / "js" / "seerr.js").read_text()
+    for view in ("detail.js", "complete.js"):
+        assert "seerrLogo()" in (static / "js" / "views" / view).read_text(), view
+
+
+def test_request_missing_is_in_both_layouts_of_complete():
+    views = Path(movienight.__file__).parent / "static" / "js" / "views"
+    assert "requestButton(g" in (views / "completetv.js").read_text()
+    assert "export function requestButton(g" in (views / "complete.js").read_text()

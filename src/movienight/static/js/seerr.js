@@ -8,6 +8,7 @@ import { api } from './api.js';
 import { getStatus, serverName } from './status.js';
 import { h, icon, toast, quoted } from './dom.js';
 import { t } from './i18n.js';
+import { errorText } from './labels.js';
 
 export const seerrEnabled = (s = getStatus()) => Boolean(s?.features?.seerr);
 
@@ -147,6 +148,9 @@ export function seerrReturn() {
   }
 }
 
+// Seerr's own logo, for the buttons that ask it for films (decorative: the button carries the words).
+export const seerrLogo = () => h('img', { class: 'seerrlogo', src: '/static/seerr.svg', alt: '', width: 24, height: 24 });
+
 // ---- states
 // The quiet chip in the panel, and the tiny badge on a Complete poster (none for `none`).
 export const CHIP = { requested: t('seerr.requested'), available: t('seerr.availableSoon') };
@@ -211,6 +215,60 @@ export async function requestFilm(f) {
   window.dispatchEvent(new CustomEvent(REQUESTED_EVENT, { detail: { tmdb_id: f.tmdb_id, status: r.status } }));
   toast(r.status === 'available' ? t('seerr.already', { title: quoted(f) }) : t('seerr.requestedFilm', { title: quoted(f) }), { timeout: 3000 });
   return r.status;
+}
+
+// ---- several at once (a completionist group's "Request missing")
+// The films of these that a request would add: not in the library, not seen, and not requested or available in
+// Seerr. Empty when Seerr is not connected (nothing is asked then).
+export async function missingToRequest(films) {
+  const missing = films.filter((f) => f.state === 'missing');
+  if (!missing.length || !(await ready())) return [];
+  const states = await seerrStatuses(missing.map((f) => f.tmdb_id));
+  return missing.filter((f) => (states.get(Number(f.tmdb_id)) ?? 'none') === 'none');
+}
+
+// Asks Seerr for these films as this user, in calls of BULK (the server's limit; it goes film by film and stops on
+// an expired session). Toasts the outcome. Resolves to whether any film was asked for.
+const BULK = 100;
+export async function requestFilms(films) {
+  const results = [];
+  let stopped = null;
+  let failed = null;
+  for (let i = 0; i < films.length && !stopped && !failed; i += BULK) {
+    try {
+      const r = await api.seerrRequests(films.slice(i, i + BULK).map((f) => f.tmdb_id));
+      results.push(...r.results);
+      stopped = r.stopped;
+    } catch (err) {
+      if (err.status === 409) stopped = 'seerr.expired';   // not connected, or the session is gone
+      else failed = err;
+    }
+  }
+  const count = { requested: 0, skipped: 0, errors: 0, notAttempted: films.length - results.length };
+  for (const x of results) {
+    if (x.result === 'requested') count.requested++;
+    else if (x.result === 'skipped_already_requested' || x.result === 'skipped_available') count.skipped++;
+    else if (x.result === 'error') count.errors++;
+    else count.notAttempted++;
+    // what Seerr now has, for the badges and for the groups painted again
+    const state = x.result === 'requested' ? x.status : x.result === 'skipped_available' ? 'available'
+      : x.result === 'skipped_already_requested' ? 'requested' : null;
+    if (state) {
+      remember(x.tmdb_id, state);
+      window.dispatchEvent(new CustomEvent(REQUESTED_EVENT, { detail: { tmdb_id: x.tmdb_id, status: state } }));
+    }
+  }
+  if (stopped === 'seerr.expired') {
+    expired();
+    toast(t('seerr.sessionExpired'), { action: reconnect });
+  } else if (stopped) {
+    toast(errorText({ code: stopped, detail: '' }));
+  } else if (failed) {
+    toast(failed.detail || t('seerr.requestError'));
+  } else {
+    toast(t('seerr.bulk.summary', count), { timeout: 6000 });
+  }
+  return results.length > 0;
 }
 
 // The quiet chip shown in place of the Request button.

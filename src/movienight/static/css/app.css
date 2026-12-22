@@ -9,6 +9,7 @@
   --paper: #f4eee3;
   --muted: #c0b7d3;
   --bulb: #ffc24b;
+  --seerr-bg: #2b2663; --seerr-bg-hi: #393283; --seerr-line: #7a6cf0;
   --bulb-hi: #ffd47e;
   --bulb-ink: #2b1d00;
   --curtain: #ef6075;
@@ -159,6 +160,10 @@ main > .tonight { max-width: none; }
 .btn:disabled { opacity: .55; cursor: not-allowed; }
 .btn--primary { background: var(--bulb); color: var(--bulb-ink); }
 .btn--primary:hover:not(:disabled) { background: var(--bulb-hi); }
+/* asks Seerr for a film: Seerr's logo on its own indigo, not the yellow of Play */
+.btn--seerr { background: var(--seerr-bg); border-color: var(--seerr-line); color: var(--paper); }
+.btn--seerr:hover:not(:disabled) { background: var(--seerr-bg-hi); }
+.seerrlogo { width: 1.15em; height: 1.15em; flex: none; display: block; } /* as .icon */
 .btn--ghost { background: rgb(255 255 255 / .06); border-color: var(--line); color: var(--paper); }
 .btn--ghost:hover:not(:disabled) { background: rgb(255 255 255 / .12); }
 .btn--quiet { background: none; color: var(--muted); padding: 0 12px; }
@@ -1081,14 +1086,38 @@ main > .complete { max-width: 1040px; }
 @media (prefers-reduced-motion: reduce) { .cgroup.is-target, .crow.is-target { animation: none; box-shadow: 0 0 0 2px var(--bulb); } }
 .cgroup--skeleton { gap: 10px; }
 .cgroup--skeleton .skel--line { margin: 0; }
-.cgroup__head { display: flex; align-items: flex-start; gap: 8px; }
-.cgroup__name { flex: 1; min-width: 0; font: 800 1.625rem/1.05 var(--font-display); letter-spacing: .01em; padding-top: 4px; overflow-wrap: break-word; word-break: normal; }
+.cgroup__head { display: flex; align-items: center; gap: 8px; }
+.cgroup__name { flex: 1; min-width: 0; font: 800 1.625rem/1.05 var(--font-display); letter-spacing: .01em; overflow-wrap: break-word; word-break: normal; }
 .cgroup__hide {
-  display: grid; place-items: center; width: 40px; height: 40px; margin: -6px -8px 0 0; flex: none;
+  display: grid; place-items: center; width: 40px; height: 40px; margin: 0 -8px 0 0; flex: none;
   border: 0; border-radius: 50%; background: none; color: var(--muted); opacity: .7;
 }
 .cgroup__hide:hover { opacity: 1; background: rgb(255 255 255 / .06); color: var(--paper); }
 .cgroup__hide .icon { width: 18px; height: 18px; }
+/* Request the group's missing films, next to Hide: Seerr's logo and how many */
+.cgroup__req {
+  position: relative; display: inline-flex; align-items: center; gap: 6px; margin-left: auto; flex: none;
+  min-height: 30px; padding: 0 10px 0 6px; font-size: .875rem; line-height: 1; border-radius: 999px; border: 1px solid var(--seerr-line);
+  background: var(--seerr-bg); color: var(--paper); font-weight: 700;
+}
+.cgroup__why + .cgroup__req { margin-left: 0; }
+.cgroup__req[hidden] { display: none; }
+/* in the Screen layout: beside the count, on its larger scale */
+.ctv__meta .cgroup__req { margin-left: 0; font-size: inherit; min-height: 2em; padding: 0 .7em 0 .4em; }
+.ctv__meta .cgroup__req .seerrlogo { width: 1.25em; height: 1.25em; }
+.cgroup__req::after { content: ""; position: absolute; inset: -8px -4px; } /* a 44px tap target around the small pill */
+.cgroup__req .seerrlogo { width: 18px; height: 18px; } /* as the Hide cross */
+.cgroup__req:hover:not(:disabled) { background: var(--seerr-bg-hi); }
+.cgroup__req:disabled { opacity: .6; cursor: progress; }
+
+/* the confirm of a bulk request: a small centred dialog */
+.confirm { width: min(420px, calc(100% - 32px)); padding: 0; border: 1px solid var(--line); border-radius: var(--r-l);
+  background: var(--ink-2); color: var(--paper); }
+.confirm::backdrop { background: rgb(10 7 22 / .7); backdrop-filter: blur(3px); }
+.confirm__body { display: grid; gap: 12px; padding: 22px; margin: 0; }
+.confirm__title { margin: 0; font: 800 1.25rem/1.2 var(--font-display); }
+.confirm__text { margin: 0; color: var(--muted); font-size: .9375rem; }
+.confirm__actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 
 .cprog { display: flex; align-items: center; gap: 12px; }
 .cprog__bar { flex: 1; height: 6px; border-radius: 999px; background: var(--ink-3); overflow: hidden; }
@@ -1174,7 +1203,7 @@ button.cfilm__btn:focus-visible { outline-offset: 3px; border-radius: var(--r-s)
 
 /* the "why" of a group's rank: one quiet hint beside the name */
 .cgroup__why {
-  flex: 0 1 auto; min-width: 0; align-self: center; max-width: min(45%, 15rem); margin-top: 4px; padding: 2px 10px; border-radius: 999px;
+  flex: 0 1 auto; min-width: 0; align-self: center; max-width: min(45%, 15rem); margin-left: auto; padding: 2px 10px; border-radius: 999px;
   background: rgb(255 255 255 / .05); color: var(--muted); font-size: .8125rem; white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis;
 }
@@ -1312,7 +1341,6 @@ html:has(.ctv--web), html:has(.ctv--web) body { overscroll-behavior-x: none; } /
   color: hsl(var(--h) 70% 92%); font: 800 1.125rem/1 var(--font-display); letter-spacing: .04em;
 }
 .cgroup__who { flex: 1 0 auto; max-width: 62%; min-width: 0; display: grid; gap: 2px; }
-.cgroup__who .cgroup__name { padding-top: 0; }
 .cgroup__kind { color: var(--bulb); font-size: .75rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
 
 /* the kind chips on the Screen layout and the TV: one line at the top (beside the layout toggle in a browser),
@@ -1337,7 +1365,10 @@ html.tv .ctv__kinds .chip { min-height: 48px; padding: 0 22px; font-size: 1.125r
 
 /* a person's card on a phone: the name keeps its width, so the reason chip drops under it instead of squeezing it */
 @media (max-width: 520px) {
-  .cgroup__head--person { flex-wrap: wrap; }
+  .cgroup__head { flex-wrap: wrap; }
+  .cgroup__head > .cgroup__name { flex: 1 1 0; min-width: 8ch; }
+  .cgroup__why { order: 3; margin: 0; max-width: 100%; }
+  .cgroup__why + .cgroup__req { margin-left: auto; }
   .cgroup__head--person .cgroup__who { flex: 1 1 0; min-width: 8ch; max-width: none; }
   .cgroup__head--person .cgroup__why { order: 3; margin: 0 0 0 68px; max-width: calc(100% - 68px); }
 }

@@ -24,7 +24,7 @@ from fastapi import Path as PathParam
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictInt
 
 from . import ai_taste, auth, cast, chat, completion, db, i18n, jellyfin, letterboxd as lb, library, plex, queries, seenpush, seerr, servers, tags as lbtags, version
 from .config import Config, login_key
@@ -100,6 +100,11 @@ class SeenBody(BaseModel):
     model_config = ConfigDict(strict=True)      # "seen": 1 or "yes" is not a boolean
     seen: bool
     vote: Vote | None = None    # also set (or with 0, clear) the vote in the same transaction
+
+
+class SeerrRequestsBody(BaseModel):
+    # TMDB ids of films to request in one go: integers only (no "603", no 603.0), 1 to seerr.MAX_BULK of them
+    tmdb_ids: list[Annotated[StrictInt, Field(ge=1, le=2**63 - 1)]] = Field(min_length=1, max_length=seerr.MAX_BULK)
 
 
 class ServerBody(BaseModel):
@@ -1341,6 +1346,19 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
             except seerr.SeerrError as e:
                 raise _seerr_failed(e) from None
             return {"status": state}
+
+        @app.post("/api/seerr/requests")
+        async def seerr_request_many(request: Request, body: SeerrRequestsBody):
+            """Requests several films as this user's Seerr account: {"tmdb_ids": [...]} (1 to 100 integers). Answers
+            {"results": [{"tmdb_id", "result": requested | skipped_already_requested | skipped_available | error |
+            not_attempted, "code"?}], "stopped": code | null}. Films already requested or available are skipped; an
+            expired session or an account that may not request stops the run (the rest are not_attempted). 409 when
+            the user is not connected or the session expired, before anything is requested."""
+            try:
+                results, stopped = await app.state.seerr.request_many(_seerr_user(request), list(dict.fromkeys(body.tmdb_ids)))
+            except seerr.SeerrError as e:
+                raise _seerr_failed(e) from None
+            return {"results": results, "stopped": stopped}
 
     @app.get("/api/recommendations")
     def recommendations(

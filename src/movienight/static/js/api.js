@@ -117,6 +117,7 @@ export const api = {
   seerrDisconnect: () => request('DELETE', '/api/seerr/session'),
   seerrStatuses: (ids) => request('GET', '/api/seerr/statuses', { params: { tmdb: ids.join(',') } }),
   seerrRequest: (tmdbId) => request('POST', `/api/seerr/request/${tmdbId}`),
+  seerrRequests: (tmdbIds) => request('POST', '/api/seerr/requests', { json: { tmdb_ids: tmdbIds } }),
   dismiss: (id, days) => request('POST', `/api/movies/${id}/dismiss`, { json: { days } }),
   undismiss: (id) => request('DELETE', `/api/movies/${id}/dismiss`),
   profile: () => request('GET', '/api/profile'),

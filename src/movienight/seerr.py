@@ -42,6 +42,9 @@ COOKIE = "connect.sid"
 # 5 available (6 blocklisted / 7 deleted in Jellyseerr count as nothing).
 NONE, REQUESTED, AVAILABLE = "none", "requested", "available"
 STATES = (NONE, REQUESTED, AVAILABLE)
+# Per-film results of a bulk request (request_many)
+SKIPPED_REQUESTED, SKIPPED_AVAILABLE, ERROR, NOT_ATTEMPTED = "skipped_already_requested", "skipped_available", "error", "not_attempted"
+MAX_BULK = 100                  # films per bulk request
 _MEDIA = {2: REQUESTED, 3: REQUESTED, 4: AVAILABLE, 5: AVAILABLE}
 
 
@@ -346,6 +349,11 @@ class Accounts:
 
     async def request(self, user: str, tmdb_id: int) -> str:
         """Ask Seerr for the film as this user. Returns the new state (409, already requested, counts as done)."""
+        state, _ = await self._request(user, tmdb_id)
+        return state
+
+    async def _request(self, user: str, tmdb_id: int) -> tuple[str, bool]:
+        """(new state, whether Seerr already had the request: its 409)."""
         cookie = self._cookie(user)
         r = await self._seerr("POST", "/request", cookie=cookie, json={"mediaType": "movie", "mediaId": int(tmdb_id)})
         if r.status_code == 401:
@@ -364,4 +372,36 @@ class Accounts:
                     state = AVAILABLE
             except (ValueError, AttributeError):
                 pass
-        return state
+        return state, r.status_code == 409
+
+    async def request_many(self, user: str, tmdb_ids: list[int]) -> tuple[list[dict], str | None]:
+        """Requests each film in turn as this user. Films Seerr already has requested or available are skipped
+        (one statuses read decides it, before anything is sent). Stops at SessionExpired or CannotRequest: that
+        film is an error and the rest stay not_attempted. Returns ([{"tmdb_id", "result", "code"?}], stop code)."""
+        have = await self.statuses(user)        # raises NotConnected / SessionExpired / SeerrError before any request
+        results: list[dict] = []
+        stopped: str | None = None
+        for tid in tmdb_ids:
+            if stopped:
+                results.append({"tmdb_id": tid, "result": NOT_ATTEMPTED})
+                continue
+            state = have.get(tid, NONE)
+            if state == AVAILABLE:
+                results.append({"tmdb_id": tid, "result": SKIPPED_AVAILABLE})
+                continue
+            if state == REQUESTED:
+                results.append({"tmdb_id": tid, "result": SKIPPED_REQUESTED})
+                continue
+            try:
+                new, already = await self._request(user, tid)
+            except (SessionExpired, CannotRequest) as e:
+                results.append({"tmdb_id": tid, "result": ERROR, "code": e.code})
+                stopped = e.code
+            except SeerrError as e:
+                results.append({"tmdb_id": tid, "result": ERROR, "code": e.code})
+            else:
+                if already:
+                    results.append({"tmdb_id": tid, "result": SKIPPED_REQUESTED})
+                else:
+                    results.append({"tmdb_id": tid, "result": REQUESTED, "status": new})
+        return results, stopped

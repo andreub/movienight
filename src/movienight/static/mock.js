@@ -635,6 +635,17 @@ export async function handle(method, path, p, body) {
     if (!seerrStates.has(id)) seerrStates.set(id, 'requested');
     return ok({ status: seerrStates.get(id) });
   }
+  if (route === 'POST /api/seerr/requests') {
+    const ids = Array.isArray(body?.tmdb_ids) ? body.tmdb_ids : [];
+    const results = [...new Set(ids)].map((tid) => {
+      const before = seerrStates.get(tid);
+      if (before === 'available') return { tmdb_id: tid, result: 'skipped_available' };
+      if (before === 'requested') return { tmdb_id: tid, result: 'skipped_already_requested' };
+      seerrStates.set(tid, 'requested');
+      return { tmdb_id: tid, result: 'requested', status: 'requested' };
+    });
+    return ok({ results, stopped: null });
+  }
 
   switch (route) {
     case 'GET /api/status': {
