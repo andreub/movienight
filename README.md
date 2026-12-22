@@ -270,7 +270,7 @@ exceptions are the canonical lists, which ship with the app, and your own Letter
 - **Your Letterboxd lists**: each `lists/<name>.csv` in the export (a list you made on Letterboxd) is a group,
   `lblist-<name>`, under the Lists chip. It always shows, even with nothing seen, in the list's own order (its
   `Position`). The film table is found by its column names (`Position, Name, Year, URL`), not by line number.
-  Films are matched to TMDB by their Letterboxd URI, then by title and year in the library, then by a TMDB search;
+  Films are matched to TMDB by their Letterboxd URI, then by title and year in the library, then by a TMDB search (of films with the same title, the closest year);
   a film that matches nothing is left out. A re-import replaces a list's films and removes the lists that are no
   longer in the export. Nothing is fetched from letterboxd.com for this (only the export is read).
 - **Lists**: canonical lists bundled in `src/movienight/data/lists/` (every Academy Award Best

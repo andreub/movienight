@@ -90,21 +90,28 @@ class Tmdb:
         raise TmdbError("TMDB rate limit: giving up for now")
 
     async def search(self, title: str, year: int | None) -> int | None:
-        """Resolve (title, year) to a TMDB id; tries year, year-1, year+1."""
+        """Resolve (title, year) to a TMDB id; tries year, year-1, year+1. TMDB's `year` matches any release,
+        re-releases included (Mother 2009 comes first for 2020), so of the exact titles the closest year wins; one
+        more than a year off is only used when no search finds a closer one."""
         want = norm_title(title)
         if not want:
             return None
         years: list[int | None] = [year, year - 1, year + 1] if year else [None]
-        pages = []
+        pages, far = [], []
         for y in years:
             params = {"query": title, "include_adult": "false"}
             if y:
                 params["year"] = y
             data = await self.get("/search/movie", params)
-            hit = pick_search_result(data, want, fuzzy=False)   # an exact title in any year beats a fuzzy one
+            hit = pick_search_result(data, want, fuzzy=False, year=year)
             if hit:
-                return hit
+                gap = next(year_gap(r, year) for r in data["results"] if r["id"] == hit)
+                if gap <= 1:
+                    return hit
+                far.append((gap, hit))
             pages.append(data)
+        if far:                                                  # an exact title in any year beats a fuzzy one
+            return min(far, key=lambda x: x[0])[1]
         for data in pages:
             hit = pick_search_result(data, want)
             if hit:
@@ -176,11 +183,17 @@ class Tmdb:
         return out
 
 
-def pick_search_result(data: dict | None, want_norm: str, fuzzy: bool = True) -> int | None:
+def year_gap(result: dict, year: int | None) -> int:
+    """Years between a search result's release and `year`; 0 when either is unknown."""
+    date = (result.get("release_date") or "")[:4]
+    return abs(int(date) - year) if year and date.isdigit() else 0
+
+
+def pick_search_result(data: dict | None, want_norm: str, fuzzy: bool = True, year: int | None = None) -> int | None:
     results = (data or {}).get("results") or []
-    for r in results:
-        if want_norm in (norm_title(r.get("title")), norm_title(r.get("original_title"))):
-            return r["id"]
+    exact = [r for r in results if want_norm in (norm_title(r.get("title")), norm_title(r.get("original_title")))]
+    if exact:
+        return min(exact, key=lambda r: year_gap(r, year))["id"]     # ties: TMDB's own order
     if fuzzy and len(want_norm) >= 6:
         for r in results:
             t = norm_title(r.get("title"))

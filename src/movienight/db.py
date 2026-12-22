@@ -285,6 +285,18 @@ MIGRATIONS = [
     CREATE INDEX IF NOT EXISTS lb_list_films_list ON lb_list_films(list_id, position);
     CREATE INDEX IF NOT EXISTS lb_list_films_tmdb ON lb_list_films(tmdb_id);
     """,
+    # 20: match again the films tied to a TMDB film more than a year away from theirs: the search used to take
+    # another film with the same title (a remake's original). Back to pending; the next sync resolves them.
+    """
+    UPDATE lb_films SET tmdb_id=NULL, resolve_state=0 WHERE id IN (
+        SELECT f.id FROM lb_films f JOIN tmdb_details d ON d.tmdb_id=f.tmdb_id
+        WHERE ABS(CAST(substr(json_extract(d.json,'$.release_date'),1,4) AS INTEGER) - f.year) > 1
+          AND json_extract(d.json,'$.release_date') GLOB '[0-9][0-9][0-9][0-9]*');
+    UPDATE lb_list_films SET tmdb_id=NULL, resolve_state=0 WHERE id IN (
+        SELECT f.id FROM lb_list_films f JOIN tmdb_details d ON d.tmdb_id=f.tmdb_id
+        WHERE ABS(CAST(substr(json_extract(d.json,'$.release_date'),1,4) AS INTEGER) - f.year) > 1
+          AND json_extract(d.json,'$.release_date') GLOB '[0-9][0-9][0-9][0-9]*');
+    """,
 ]
 
 # meta keys that belong to one media server type: removed when the app switches to the other one

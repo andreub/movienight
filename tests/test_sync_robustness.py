@@ -1,3 +1,4 @@
+import json
 import sqlite3
 
 import pytest
@@ -110,4 +111,42 @@ def test_migration_failure_is_atomic_and_retry_applies_once(tmp_path, monkeypatc
     assert c.execute("PRAGMA user_version").fetchone()[0] == n + 1
     assert cols().count("extra") == 1
     assert c.execute("SELECT COUNT(*) FROM meta WHERE key='mig'").fetchone()[0] == 1
+    c.close()
+
+
+async def test_search_takes_the_film_of_the_wanted_year_not_a_re_release():
+    """TMDB's year filter matches re-releases too: 2020 lists Mother (2009) before the 2020 film."""
+    old = {"id": 1, "title": "Mother", "release_date": "2009-05-28"}
+    new = {"id": 2, "title": "MOTHER", "release_date": "2020-07-03"}
+
+    def client(by_year):
+        return tmdb.Tmdb(httpx.AsyncClient(transport=httpx.MockTransport(
+            lambda req: httpx.Response(200, json={"results": by_year.get(req.url.params.get("year"), [])}))), "k")
+
+    assert await client({"2020": [old, new]}).search("MOTHER", 2020) == 2
+    assert await client({"2020": [old], "2021": [new]}).search("MOTHER", 2021 - 1) == 2      # next search has it
+    assert await client({"2020": [old]}).search("MOTHER", 2020) == 1                         # nothing closer: kept
+
+
+def test_migration_20_rematches_films_tied_to_another_year(tmp_path):
+    path = tmp_path / "m.db"
+    db.migrate(path)
+    c = db.connect(path)
+    for tid, date in ((1, "1995-11-18"), (2, "2018-01-01"), (3, None)):
+        c.execute("INSERT INTO tmdb_details(tmdb_id,json) VALUES(?,?)",
+                  (tid, json.dumps({"release_date": date} if date else {})))
+    rows = [("Remake", 2017, 1), ("Close", 2017, 2), ("No date", 2017, 3), ("No year", None, 1)]
+    c.execute("INSERT INTO lb_lists(id,slug,name) VALUES(1,'l','L')")
+    for name, year, tid in rows:
+        c.execute("INSERT INTO lb_films(name,year,norm_title,tmdb_id,resolve_state,rating) VALUES(?,?,?,?,1,4)", (name, year, name, tid))
+        c.execute("INSERT INTO lb_list_films(list_id,name,year,norm_title,tmdb_id,resolve_state) VALUES(1,?,?,?,?,1)", (name, year, name, tid))
+    c.execute("PRAGMA user_version=19")
+    c.commit()
+    c.close()
+    db.migrate(path)
+    c = db.connect(path)
+    for table in ("lb_films", "lb_list_films"):
+        got = [tuple(r) for r in c.execute(f"SELECT name, tmdb_id, resolve_state FROM {table} ORDER BY id")]
+        assert got == [("Remake", None, 0), ("Close", 2, 1), ("No date", 3, 1), ("No year", 1, 1)], table
+    assert c.execute("SELECT rating FROM lb_films WHERE name='Remake'").fetchone()[0] == 4    # only the match goes
     c.close()
