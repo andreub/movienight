@@ -178,7 +178,7 @@ The UI can run without a backend in mock mode at http://localhost:8080/?mock=1.
 | `MOVIENIGHT_PUBLIC_URL` | empty | OIDC login only: the public URL of the app; the redirect is `<MOVIENIGHT_PUBLIC_URL>/login/callback` |
 | `MOVIENIGHT_OIDC_ISSUER` / `_CLIENT_ID` | empty | OIDC login only: issuer URL (turns OIDC on) and public PKCE client id |
 | `MOVIENIGHT_OIDC_ALLOWED_SUBS` | empty | OIDC login only: comma-separated `sub` claims allowed in; empty = anyone the provider signs in |
-| `MOVIENIGHT_AI_*`, `ANTHROPIC_API_KEY` | empty | Optional AI chat: see [AI chat](#ai-chat-optional) |
+| `MOVIENIGHT_AI_*`, `ANTHROPIC_API_KEY` | empty | Optional AI chat and taste analysis: see [AI chat](#ai-chat-optional) |
 | `MOVIENIGHT_PORT` | `8080` | Compose only: host port |
 | `TZ` | see `docker-compose.yml` | Compose only: container timezone |
 
@@ -595,6 +595,26 @@ never trips; the usage line then shows questions and tokens only. Once the budge
 questions get a short "budget used" reply (no API call) until the 1st. A hard cap can also be set on the
 provider's console.
 
+### Taste analysis (optional, off by default)
+
+With `MOVIENIGHT_AI_TASTE=1` and a configured provider, the AI looks once a day, after a sync, for taste
+patterns the model cannot express (tone, pacing, themes), and scores your best-ranked unwatched films against
+them. The score becomes one more ranking component **only if it predicts your ratings better**: the patterns are
+tested on films they were not drawn from (5 folds, the same rule as the weight tuning: a mean Spearman gain of at
+least 0.02 and an improvement in 3 of 5 folds). Otherwise it has no effect.
+
+- A test takes about 20 requests (about 70K tokens with Groq's `openai/gpt-oss-120b`). It is repeated only after
+  10 or more new or changed ratings, or after 30 days. If it passes, one more request finds the patterns from all
+  your ratings and about 18 score your top 300 unwatched films; later days only score films new to that list.
+- `MOVIENIGHT_AI_TASTE_DAILY_TOKENS` (default `50000`, `0` = no own limit) caps the job's tokens per UTC day, so
+  the chat keeps the rest of `MOVIENIGHT_AI_DAILY_TOKENS`. The job also stops at that daily limit and at the
+  monthly budget, which it shares with the chat. A stopped job continues the next day from its saved replies.
+- An AI error never stops a sync; the last adopted scores stay in use.
+- Measured result: on a library with about 250 rated films the test failed (mean gain −0.04; in 4 of 5 folds the
+  best AI weight was 0), so the feature is kept off and the code stays for reference. An offline experiment,
+  `scripts/ai_taste_experiment.py`, had shown only a small gain (+0.03 over 3 splits) that was within noise.
+- For the measurement behind it, see `scripts/ai_taste_experiment.py`.
+
 </details>
 
 ## Privacy
@@ -604,7 +624,7 @@ volume (`./data`); the Jellyfin password stays in the environment. Nothing is se
 Letterboxd RSS feed, plex.tv and your Plex servers (with Plex), your Jellyfin server (with Jellyfin),
 TMDB and, if you enable the chat, the configured AI provider. Each chat question sends it your taste profile (top
 genres, directors, cast, your highest-rated and recently watched titles), titles and details from your
-library, and the conversation itself. Free tiers may keep or use that data on their own terms: read the
+library, and the conversation itself. With the taste analysis on (`MOVIENIGHT_AI_TASTE`), it is also sent, once a day and without a question, your ratings with the titles, genres, keywords and descriptions of the rated films, and the same details of your top unwatched library films. Free tiers may keep or use that data on their own terms: read the
 provider's data policy before you turn the chat on. Without the optional login, keep the service on a private
 network (VPN or a reverse proxy with access control).
 
