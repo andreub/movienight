@@ -306,7 +306,7 @@ exception is the canonical lists, which ship with the app.
 - **Android TV**: in the TV app the tab shows one group per screen, in the look of Tonight: the
   backdrop of the next film to watch, the name, progress, the hint and the whole saga as a poster
   row. Left and right move through the films, OK opens the side panel of any of them, down and up
-  go to the next and previous group.
+  go to the next and previous group. With films to request in Seerr, Up stops first at that button.
 - **Kind chips** (All, Sagas, Franchises, Lists, Directors, Actors) filter both layouts. A chip whose
   kind has no group is hidden, and the browser remembers the choice. In Screen they sit at the top,
   beside the layout toggle, on one line that scrolls sideways on phones. Picking one starts over at
@@ -358,7 +358,7 @@ exception is the canonical lists, which ship with the app.
     the library after the next sync). Missing posters on Complete (List and Screen) carry the same state as a small
     badge. Users who have not connected see none of this.
   - Each Completionist group (sagas, filmographies, lists, directors, actors) with films still to get shows
-    a button with Seerr's logo and N (next to Hide in List, beside the progress in Screen; not in the TV app), when Seerr is connected and N > 0: request the missing films. N counts the films not seen, not in the
+    a button with Seerr's logo and N (next to Hide in List, beside the progress in Screen and in the TV app, where Up from the films reaches it), when Seerr is connected and N > 0: request the missing films. N counts the films not seen, not in the
     library and not requested or available in Seerr. A confirm dialog comes first; then MovieNight asks Seerr for
     those films as the user, one by one, and reloads the group. Films already requested or available are skipped;
     an expired session or an account that may not request stops the run (the rest are not sent).

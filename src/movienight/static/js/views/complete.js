@@ -108,6 +108,7 @@ export function requestButton(g, onDone) {
     const asked = await requestFilms(missing);
     btn.disabled = false;
     if (asked) onDone?.();
+    else btn.focus({ preventScroll: true }); // disabled meanwhile: it had lost the focus
   } });
   btn.paint = async () => {
     if (!seerrEnabled()) return;
