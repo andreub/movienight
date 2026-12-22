@@ -18,10 +18,13 @@ export function mount(root) {
       const p = await api.profile();
       if (!alive) return;
       const knows = h('div', { class: 'knows' }, h('div', { class: 'skel skel--block' }));
+      const ai = h('div', { class: 'knows__ai' });   // stays empty while the AI taste job is off (the default)
+      const show = (items) => { if (alive) fill(knows, ...items, ai); };
       fill(page, ...render(p, knows));
+      loadAi(ai, () => alive);
       api.feedbackSummary()
-        .then((fb) => { if (alive) fill(knows, ...knowsYou(fb, p.model)); })
-        .catch((err) => { if (alive) fill(knows, ...(p.model?.films ? knowsYou(null, p.model) : [errorBox(err, load)])); });
+        .then((fb) => show(knowsYou(fb, p.model)))
+        .catch((err) => show(p.model?.films ? knowsYou(null, p.model) : [errorBox(err, load)]));
     } catch (err) {
       if (alive) fill(page, h('h1', { class: 'page-title', text: t('taste.h1') }), errorBox(err, load));
     }
@@ -109,6 +112,51 @@ function affinityBlock(title, rows, limit) {
         r.mean_rating != null ? t('taste.avgSuffix', { r: fixed(r.mean_rating) }) : ''),
       h('span', { class: 'sr-only', text: t('taste.affinity', { a: `${a > 0 ? '+' : ''}${fixed(a, 2)}` }) }));
   })));
+}
+
+// ---- AI taste patterns (#125): under "How well does it know you?" ----
+
+// Patterns are text from the provider: they are only ever set as textContent, never as HTML.
+async function loadAi(box, alive) {
+  const draw = (s) => fill(box, ...aiView(s, dismiss));
+  async function dismiss(id, button) {
+    button.disabled = true;
+    try {
+      draw(await api.dismissAiPattern(id));
+    } catch (err) {
+      if (alive()) fill(box, ...aiView(null, dismiss), errorBox(err, () => loadAi(box, alive)));
+    }
+  }
+  try {
+    const s = await api.aiTaste();
+    if (alive()) draw(s);
+  } catch {
+    // an optional section: a failure here leaves it out instead of showing an error on the Taste page
+  }
+}
+
+function aiView(s, onDismiss) {
+  if (!s) return [];
+  if (!s.enabled) return [];   // off (the default) or no provider: no section at all
+  const v = s.validation;
+  const folds = (v?.fold_gains || []).filter((g) => g > 0).length;
+  const gain = v?.gain != null ? (v.gain > 0 ? '+' : '') + fixed(v.gain, 3) : '–';
+  const status = s.in_use
+    ? t('ai.taste.inUse', { folds, n: v?.fold_gains?.length || 0, gain })
+    : v?.adopted ? t('ai.taste.waiting')
+    : v ? t('ai.taste.notUsed', { gain })
+    : t('ai.taste.untested');
+  return [h('div', { class: 'knows__ai-patterns' },
+    h('h3', { class: 'detail__h', text: t('ai.taste.h') }),
+    h('p', { class: 'help', text: t('ai.taste.help') }),
+    s.patterns.length
+      ? h('ul', { class: 'patterns' }, s.patterns.map((p) => h('li', { class: `pattern pattern--${p.direction}` },
+        h('span', { class: 'pattern__dir', text: t(p.direction === 'likes' ? 'ai.taste.likes' : 'ai.taste.dislikes') }),
+        h('span', { class: 'pattern__text', text: p.pattern }),
+        h('button', { type: 'button', class: 'btn btn--ghost btn--sm', 'aria-label': t('ai.taste.dismissLabel', { pattern: p.pattern }),
+          onclick: (e) => onDismiss(p.id, e.currentTarget) }, t('ai.taste.dismiss')))))
+      : h('p', { class: 'help', text: t('ai.taste.none') }),
+    h('p', { class: 'help', text: [s.patterns_at ? t('ai.taste.at', { ago: ago(s.patterns_at) }) : null, status].filter(Boolean).join(' ') }))];
 }
 
 // ---- "How well does it know you?" ----

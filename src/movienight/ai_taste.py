@@ -186,8 +186,15 @@ ENV_DAILY = "MOVIENIGHT_AI_TASTE_DAILY_TOKENS"
 TOKEN_FIELDS = ("input", "output", "cache_write", "cache_read")
 
 
+def unavailable() -> str | None:
+    """Why the job cannot run: "off" (MOVIENIGHT_AI_TASTE not set) or "provider" (no AI provider configured)."""
+    if os.environ.get(ENV_ON, "").strip().lower() not in ("1", "true", "yes", "on"):
+        return "off"
+    return None if chat.chat_enabled() else "provider"
+
+
 def enabled() -> bool:
-    return os.environ.get(ENV_ON, "").strip().lower() in ("1", "true", "yes", "on") and chat.chat_enabled()
+    return unavailable() is None
 
 
 def daily_share() -> int:
@@ -211,6 +218,7 @@ def load_state(conn) -> dict:
     st.setdefault("tokens", 0)
     st.setdefault("validated", None)
     st.setdefault("patterns", None)
+    st.setdefault("patterns_at", None)
     st.setdefault("version", None)
     return st
 
@@ -364,7 +372,7 @@ async def _job(conn, caller: Caller, cands, history, rows, now) -> str:
     if need:
         v = await _validate(caller, history, rows, ratings, now)
         if not v["adopted"]:
-            st["patterns"], st["version"] = None, None
+            st["patterns"], st["patterns_at"], st["version"] = None, None, None
             conn.execute("DELETE FROM ai_taste_scores")
             conn.commit()
             save_state(conn, st)
@@ -372,9 +380,15 @@ async def _job(conn, caller: Caller, cands, history, rows, now) -> str:
         st["patterns"] = None   # the new validation may have changed the patterns: ask again below
     if st["patterns"] is None:
         patterns = await caller.ask(PATTERNS_SYSTEM, PATTERNS_TOOL, patterns_prompt(rows), parse_patterns)
-        st["patterns"], st["version"] = patterns, _version(patterns)
+        st["patterns"], st["patterns_at"] = patterns, now.isoformat()
+    active = active_patterns(conn, st)
+    if not active:
+        st["version"] = None   # the old scores may still carry a dismissed pattern: not used
         save_state(conn, st)
-    return await _score_top(conn, caller, cands, history)
+        return "all patterns dismissed"
+    st["version"] = _version(active)   # dismissed patterns are left out: the scores are made again for this version
+    save_state(conn, st)
+    return await _score_top(conn, caller, cands, history, active)
 
 
 async def _validate(caller: Caller, history, rows, ratings: dict, now) -> dict:
@@ -403,9 +417,8 @@ async def _validate(caller: Caller, history, rows, ratings: dict, now) -> dict:
     return st["validated"]
 
 
-async def _score_top(conn, caller: Caller, cands, history) -> str:
-    st = caller.st
-    version, patterns = st["version"], st["patterns"]
+async def _score_top(conn, caller: Caller, cands, history, patterns: list[dict]) -> str:
+    version = _version(patterns)
     await asyncio.to_thread(rec.score_candidates, history, cands, weights=library.load_weights(conn))
     top = sorted((c for c in cands if not c.watched), key=lambda c: (-c.match, c.id))[:RESCORE_TOP]
     conn.execute("DELETE FROM ai_taste_scores WHERE version != ?", (version,))
@@ -427,8 +440,11 @@ async def _score_top(conn, caller: Caller, cands, history) -> str:
 
 
 def adopted_scores(conn) -> tuple[dict[str, float], float]:
-    """({film_key: score in -1..1}, weight) of the current version when the validation adopted it."""
+    """({film_key: score in -1..1}, weight) of the current version when the validation adopted it and the job is
+    on: with MOVIENIGHT_AI_TASTE off or no provider, scores adopted earlier stay stored but are not used."""
     try:
+        if not enabled():
+            return {}, 0.0
         st = load_state(conn)
         v = st["validated"] or {}
         w = float(v.get("weight") or 0.0)
@@ -438,3 +454,58 @@ def adopted_scores(conn) -> tuple[dict[str, float], float]:
         return {r[0]: float(r[1]) for r in rows}, w
     except Exception:  # noqa: BLE001  # bad meta or no table yet: the job's output is simply not used
         return {}, 0.0
+
+
+# --------------------------------------------------------------------------- patterns in the UI
+def pattern_id(p: dict) -> str:
+    """Stable id of a pattern: a hash of its direction and text (the stored list has no ids)."""
+    return hashlib.sha256(json.dumps([p["direction"], p["pattern"]]).encode()).hexdigest()[:16]
+
+
+def _dismissed(conn) -> set[str]:
+    return {r[0] for r in conn.execute("SELECT pattern_id FROM ai_taste_dismissed")}
+
+
+def active_patterns(conn, st: dict) -> list[dict]:
+    gone = _dismissed(conn)
+    return [p for p in st["patterns"] or [] if pattern_id(p) not in gone]
+
+
+def status(conn) -> dict:
+    """GET /api/ai-taste: whether the job is available, the patterns not dismissed, when they were found, and the
+    validation (gain, per-fold gains) and whether the scores are in use."""
+    reason = unavailable()
+    st = load_state(conn)
+    gone = _dismissed(conn)
+    shown = [] if reason else [{"id": pattern_id(p), "direction": p["direction"], "pattern": p["pattern"]}
+                               for p in st["patterns"] or [] if pattern_id(p) not in gone]
+    v = st["validated"]
+    scores, weight = adopted_scores(conn) if reason is None else ({}, 0.0)
+    return {
+        "enabled": reason is None,
+        "reason": reason,
+        "patterns": shown,
+        "patterns_at": st["patterns_at"],
+        "validation": None if not v else {
+            "at": v.get("at"), "gain": v.get("gain"), "fold_gains": v.get("fold_gains") or [],
+            "weight": v.get("weight"), "adopted": bool(v.get("adopted"))},
+        "in_use": bool(scores) and weight > 0,
+    }
+
+
+class NotFound(Exception):
+    pass
+
+
+def dismiss(conn, pid: str) -> dict:
+    """Dismisses a pattern that is in the stored list. The scores of the old version stop being used at once (the
+    version moves on and has no scores yet); the next daily run scores the remaining patterns again."""
+    st = load_state(conn)
+    if not any(pattern_id(p) == pid for p in st["patterns"] or []):
+        raise NotFound(pid)
+    conn.execute("INSERT OR IGNORE INTO ai_taste_dismissed(pattern_id,created) VALUES(?,?)", (pid, now_iso()))
+    conn.commit()
+    active = active_patterns(conn, st)
+    st["version"] = _version(active) if active else None   # no scores exist for it yet: the component is off
+    save_state(conn, st)
+    return status(conn)

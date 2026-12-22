@@ -269,6 +269,23 @@ def test_load_state_applies_adopted_scores(env, monkeypatch):
     assert all(c.comps["ai"][0] == 0.0 for c in st.cands if c.id != cands[0].id)
 
 
+def test_adopted_scores_are_not_used_when_the_job_is_off(env):
+    conn, _, mp = env
+    assert job(conn)[0] == "scored 20"
+    assert at.adopted_scores(conn)[1] > 0
+    assert all("ai" in c.comps for c in library.load_state(conn).cands)   # on: the component is there
+
+    # switched off: the stored scores no longer change the ranking
+    mp.delenv("MOVIENIGHT_AI_TASTE")
+    assert at.adopted_scores(conn) == ({}, 0.0)
+    assert all("ai" not in c.comps for c in library.load_state(conn).cands)
+
+    # on again but without a provider: same
+    mp.setenv("MOVIENIGHT_AI_TASTE", "1")
+    mp.setattr(chat, "chat_enabled", lambda: False)
+    assert at.adopted_scores(conn) == ({}, 0.0)
+
+
 def test_ai_taste_job_error_never_reaches_the_sync(tmp_path, monkeypatch):
     from types import SimpleNamespace
 

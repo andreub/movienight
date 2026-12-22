@@ -126,6 +126,9 @@ export const api = {
   seenCandidates: (params) => request('GET', '/api/seen-candidates', { params }),
   seenMarked: (params) => request('GET', '/api/seen-marked', { params }),
   feedbackSummary: () => request('GET', '/api/feedback'),
+  // AI taste patterns (off unless MOVIENIGHT_AI_TASTE is set): {enabled, reason, patterns, patterns_at, validation, in_use}
+  aiTaste: () => request('GET', '/api/ai-taste'),
+  dismissAiPattern: (id) => request('POST', `/api/ai-taste/patterns/${encodeURIComponent(id)}/dismiss`),
   me: () => request('GET', '/api/me'),
   chatStatus: () => request('GET', '/api/chat/status'),
   plexPin: () => request('POST', '/api/plex/pin'),

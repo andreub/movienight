@@ -610,10 +610,23 @@ least 0.02 and an improvement in 3 of 5 folds). Otherwise it has no effect.
   the chat keeps the rest of `MOVIENIGHT_AI_DAILY_TOKENS`. The job also stops at that daily limit and at the
   monthly budget, which it shares with the chat. A stopped job continues the next day from its saved replies.
 - An AI error never stops a sync; the last adopted scores stay in use.
+- Switching it off (removing `MOVIENIGHT_AI_TASTE` or the provider) takes the component out of the ranking at once;
+  the stored scores are kept and are used again if you switch it back on.
 - Measured result: on a library with about 250 rated films the test failed (mean gain −0.04; in 4 of 5 folds the
   best AI weight was 0), so the feature is kept off and the code stays for reference. An offline experiment,
   `scripts/ai_taste_experiment.py`, had shown only a small gain (+0.03 over 3 splits) that was within noise.
 - For the measurement behind it, see `scripts/ai_taste_experiment.py`.
+- Taste → "How well does it know you?" lists the patterns in plain words (liked or disliked, when they were
+  found, whether they are in use, and the validation's mean gain). Each pattern has a **Dismiss** button. A
+  dismissed pattern is kept out of the scoring: the scores made with it stop being used at once (the AI
+  component is off until the next daily run scores the remaining patterns again) and the job does not use it again while it stays
+  dismissed. The validation keeps the gain of the full pattern set until the next validation.
+  With the job off (the default) or without a provider the section does not appear at all, no AI request is
+  made and the ranking has no AI component.
+  - API (signed-in user, like the rest): `GET /api/ai-taste` → `{"enabled", "reason" ("off" | "provider" | null),
+    "patterns": [{"id", "direction", "pattern"}], "patterns_at", "validation": {"at", "gain", "fold_gains", "weight",
+    "adopted"} | null, "in_use"}`; `POST /api/ai-taste/patterns/{id}/dismiss` → the same state. 409 `ai_taste.off` when
+    the job is off or has no provider; 404 `ai_taste.unknown` when the id is not one of the stored patterns.
 
 </details>
 
