@@ -49,7 +49,7 @@ def test_service_worker_is_served_at_root(client):
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/javascript")
     assert r.headers["cache-control"] == "no-cache"
-    assert "respondWith(fetch(" in r.text and "caches." not in r.text   # network only, no Cache API
+    assert "addEventListener('fetch'" not in r.text and "caches." not in r.text   # no fetch handler, no Cache API
 
 
 def test_index_links_the_app_files(client):
