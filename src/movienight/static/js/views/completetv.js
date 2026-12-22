@@ -18,7 +18,7 @@ import { seerrEnabled, requestBadges } from '../seerr.js';
 import { t } from '../i18n.js';
 import { groupReason } from '../labels.js';
 
-const KIND_LABEL = { collection: t('ctv.kind.saga'), franchise: t('ctv.kind.franchise'), series: t('ctv.kind.saga'), list: t('ctv.kind.list'), director: t('complete.director'), actor: t('complete.actor') };
+const KIND_LABEL = { collection: t('ctv.kind.saga'), franchise: t('ctv.kind.franchise'), series: t('ctv.kind.saga'), list: t('ctv.kind.list'), lblist: t('ctv.kind.list'), director: t('complete.director'), actor: t('complete.actor') };
 const STATE_NAME = { available: t('complete.state.available'), seen: t('complete.state.seen'), missing: t('complete.state.missing') };
 const STATE_TEXT = { available: t('ctv.state.available'), seen: t('ctv.state.seen'), missing: t('ctv.state.missing') };
 const STATE_TEXT_WEB = { available: t('ctv.stateWeb.available'), seen: t('ctv.stateWeb.seen'), missing: t('ctv.stateWeb.missing') };

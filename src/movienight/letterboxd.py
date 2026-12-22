@@ -19,8 +19,8 @@ from .util import norm_title, now_iso, to_float, to_int
 EXPORT_FILES = ("watched.csv", "ratings.csv", "likes/films.csv", "watchlist.csv", "diary.csv", "reviews.csv",
                 "profile.csv")
 # Bumped when the importer starts reading something new from files it already had (v2: diary tags), so an
-# unchanged export folder is imported once more after the upgrade (v3: watch dates from the diary).
-IMPORT_VERSION = "3"
+# unchanged export folder is imported once more after the upgrade (v3: watch dates from the diary, v4: lists/*.csv).
+IMPORT_VERSION = "4"
 MAX_ZIP_BYTES = 20 * 1024 * 1024          # uploaded archive
 MAX_MEMBER_BYTES = 8 * 1024 * 1024        # per extracted CSV
 MAX_TOTAL_BYTES = 24 * 1024 * 1024        # all extracted CSVs
@@ -29,6 +29,8 @@ BROWSER_UA = (
     "Chrome/124.0 Safari/537.36"
 )
 NS = {"lb": "https://letterboxd.com", "tmdb": "https://themoviedb.org"}
+LISTS_DIR = "lists"                      # one CSV per list of the user's own: lists/<name>.csv
+LIST_FILM_COLUMNS = ("Position", "Name", "Year", "URL")   # the film table's header row (found by name, not by line)
 
 
 class ExportError(ValueError):
@@ -54,12 +56,22 @@ class ExportFilm:
 
 
 @dataclass
+class ExportList:
+    slug: str                   # from the file name, path-safe: the group key is lblist-<slug>
+    name: str
+    description: str = ""
+    url: str = ""
+    films: list = field(default_factory=list)   # [{position, name, year, uri}] in Position order
+
+
+@dataclass
 class Export:
     films: dict = field(default_factory=dict)   # (norm_title, year) -> ExportFilm
     username: str = ""
     # diary tags: {(film key, tag, watched date or ''): rating or None}; None = no diary in this export
     tags: dict | None = None
     latest: str | None = None   # the newest date anywhere in the export (~ when it was taken)
+    lists: dict = field(default_factory=dict)   # slug -> ExportList (lists/*.csv)
 
 
 # --------------------------------------------------------------------------- tags
@@ -90,6 +102,52 @@ def tag_family(tag: str) -> tuple[str, int | None]:
 def _rows(data: bytes):
     text = data.decode("utf-8-sig", errors="replace")
     return csv.DictReader(io.StringIO(text))
+
+
+def _slug(stem: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", (stem or "").lower()).strip("-") or "list"
+
+
+def is_list_file(rel: str) -> bool:
+    parts = rel.split("/")
+    return len(parts) == 2 and parts[0].lower() == LISTS_DIR and parts[1].lower().endswith(".csv")
+
+
+def parse_list(data: bytes, file_stem: str) -> ExportList | None:
+    """One list CSV: a metadata block (Date, Name, Tags, URL, Description), a blank line, then the film table
+    (Position, Name, Year, URL, Description). The film header is the first row with those column names; rows
+    after it are films until the end of the file. None when there is no film table."""
+    text = data.decode("utf-8-sig", errors="replace")
+    rows = [[c.strip() for c in r] for r in csv.reader(io.StringIO(text))]
+    head = next((i for i, r in enumerate(rows) if all(c in r for c in LIST_FILM_COLUMNS)), None)
+    if head is None:
+        return None
+    cols = rows[head]
+    lst = ExportList(slug=_slug(file_stem), name=file_stem)
+    # metadata: the nearest header above the film table with Name, then the first filled row under it
+    meta = next((i for i in range(head - 1, -1, -1) if "Name" in rows[i] and "Date" in rows[i]), None)
+    if meta is not None:
+        mcols = rows[meta]
+        vals = next((r for r in rows[meta + 1:head] if any(r)), None)
+        if vals:
+            def mval(col):
+                return vals[mcols.index(col)] if col in mcols and mcols.index(col) < len(vals) else ""
+            lst.name = mval("Name") or lst.name
+            lst.description = mval("Description")
+            lst.url = mval("URL")
+    films = []
+    for r in rows[head + 1:]:
+        if not any(r):
+            continue
+        d = dict(zip(cols, r))
+        name = d.get("Name", "")
+        if not name:
+            continue
+        films.append({"position": to_int(d.get("Position")), "name": name, "year": to_int(d.get("Year")),
+                      "uri": d.get("URL") or None})
+    films.sort(key=lambda f: (f["position"] is None, f["position"] or 0))   # stable: file order for ties
+    lst.films = films
+    return lst
 
 
 def parse_export(files: dict[str, bytes]) -> Export:
@@ -164,6 +222,12 @@ def parse_export(files: dict[str, bytes]) -> Export:
             f.watchlist = False
         if f.dates:
             f.date = f.dates[min(f.dates)]
+    for rel in sorted(files):
+        if is_list_file(rel):
+            stem = PurePosixPath(rel).stem
+            lst = parse_list(files[rel], stem)
+            if lst and lst.slug not in exp.lists:
+                exp.lists[lst.slug] = lst
     return exp
 
 
@@ -183,6 +247,7 @@ def _find_row(conn: sqlite3.Connection, uri: str | None, nt: str, year: int | No
 
 def apply_export(conn: sqlite3.Connection, exp: Export) -> dict:
     conn.execute("UPDATE lb_films SET watchlist=0")
+    store_lists(conn, exp)
     now = now_iso()
     for (nt, year), f in exp.films.items():
         row = _find_row(conn, f.uri, nt, year)
@@ -231,6 +296,36 @@ def store_tags(conn: sqlite3.Connection, exp: Export) -> int:
     return len(rows)
 
 
+def store_lists(conn: sqlite3.Connection, exp: Export) -> int:
+    """Replace the export's lists: each list's films are rewritten, lists missing from the export are deleted
+    (their films go with them). lb_films is not touched. TMDB ids already resolved for the same film (title, year,
+    URI) are kept, so a re-import does not search TMDB again. Returns the number of lists stored."""
+    known = {(r["name"], r["year"], r["uri"]): (r["tmdb_id"], r["resolve_state"]) for r in conn.execute(
+        "SELECT name, year, uri, tmdb_id, resolve_state FROM lb_list_films WHERE resolve_state != 0")}
+    now = now_iso()
+    if exp.lists:
+        marks = ",".join("?" * len(exp.lists))
+        conn.execute(f"DELETE FROM lb_lists WHERE slug NOT IN ({marks})", tuple(exp.lists))
+    else:
+        conn.execute("DELETE FROM lb_lists")
+    for lst in exp.lists.values():
+        conn.execute(
+            "INSERT INTO lb_lists(slug,name,description,url,updated_at) VALUES(?,?,?,?,?)"
+            " ON CONFLICT(slug) DO UPDATE SET name=excluded.name, description=excluded.description,"
+            " url=excluded.url, updated_at=excluded.updated_at",
+            (lst.slug, lst.name, lst.description or None, lst.url or None, now))
+        list_id = conn.execute("SELECT id FROM lb_lists WHERE slug=?", (lst.slug,)).fetchone()[0]
+        conn.execute("DELETE FROM lb_list_films WHERE list_id=?", (list_id,))
+        rows = []
+        for f in lst.films:
+            tid, state = known.get((f["name"], f["year"], f["uri"]), (None, 0))
+            rows.append((list_id, f["position"], f["name"], f["year"], norm_title(f["name"]), f["uri"], tid, state))
+        conn.executemany(
+            "INSERT INTO lb_list_films(list_id,position,name,year,norm_title,uri,tmdb_id,resolve_state)"
+            " VALUES(?,?,?,?,?,?,?,?)", rows)
+    return len(exp.lists)
+
+
 def lb_counts(conn: sqlite3.Connection) -> dict:
     r = conn.execute(
         "SELECT COALESCE(SUM(watched),0) w, COALESCE(SUM(rating IS NOT NULL),0) r,"
@@ -248,10 +343,14 @@ def username(conn: sqlite3.Connection, env_user: str = "") -> str:
 def _fingerprint(root: Path) -> tuple[str, dict[str, Path]]:
     found: dict[str, Path] = {}
     h = hashlib.sha256(f"import:{IMPORT_VERSION}\n".encode())
-    for rel in EXPORT_FILES:
-        p = root / rel
+    names = [root / rel for rel in EXPORT_FILES]
+    ldir = root / LISTS_DIR
+    if ldir.is_dir():
+        names += sorted(ldir.glob("*.csv"))
+    for p in names:
         if p.is_file():
             st = p.stat()
+            rel = p.relative_to(root).as_posix()
             found[rel] = p
             h.update(f"{rel}:{st.st_size}:{st.st_mtime_ns}\n".encode())
     return h.hexdigest(), found
@@ -300,6 +399,8 @@ def read_zip(data: bytes) -> dict[str, bytes]:
             rp = rel.split("/")
             if parts[-len(rp):] == rp and len(parts) - len(rp) <= 1:
                 wanted.setdefault(rel, info)
+        if len(parts) >= 2 and len(parts) <= 3 and parts[-2] == LISTS_DIR and parts[-1].endswith(".csv"):
+            wanted.setdefault(f"{LISTS_DIR}/{parts[-1]}", info)
     files: dict[str, bytes] = {}
     total = 0
     for rel, info in wanted.items():

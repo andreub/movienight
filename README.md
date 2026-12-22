@@ -34,11 +34,11 @@ network.
 ## Features
 
 - 🎯 **Tonight's pick and Browse**: taste-ranked recommendations from your library, with moods, length, era, animation (animated only, live action only, or both) and watchlist filters.
-- 📥 **Letterboxd import**: export folder or ZIP upload as the baseline, plus new diary entries from the public RSS feed.
+- 📥 **Letterboxd import**: export folder or ZIP upload as the baseline (your own lists included), plus new diary entries from the public RSS feed.
 - 🏷️ **Letterboxd tags as reference groups**: "Like my Sitges 2025" style filters.
 - 🎞️ **Plex or Jellyfin**: one media server at a time; Plex PIN login, Jellyfin user and password from the environment, or the token of a Quick Connect sign-in.
 - 👍 **Votes and "seen it" marks**: teach the recommender about films you never rated; optionally pushed back as played on the media server.
-- 🧩 **Completionist**: sagas, franchises, series, canonical lists (Oscars Best Picture, Sight and Sound 2022), directors and actors, with what is left to watch.
+- 🧩 **Completionist**: sagas, franchises, series, canonical lists (Oscars Best Picture, Sight and Sound 2022), your own Letterboxd lists, directors and actors, with what is left to watch.
 - 🙋 **Seerr requests** (optional): request missing films through Overseerr or Jellyseerr with your own account.
 - 📺 **Play on your TV**: Google Cast to Chromecasts and Android TVs (Plex), or any open Jellyfin app (Jellyfin).
 - 🤖 **Android TV app**: a separate app loads this UI; D-pad navigation built in.
@@ -64,7 +64,7 @@ network.
 ## How it gets data
 
 - **Letterboxd**: a data export (folder or ZIP upload) is the baseline for watched, rated,
-  liked and watchlist films, and for diary tags (see below). New diary entries are picked up
+  liked and watchlist films, for diary tags (see below), and for your own lists (`lists/*.csv`, see Completionist). New diary entries are picked up
   automatically from the public RSS feed.
 - **Plex**: connect with a PIN login (plex.tv). Movie libraries from every server you own or
   have been shared are indexed; the first reachable connection is used.
@@ -242,12 +242,12 @@ The RSS feed carries no tags, so new tags arrive with the next export.
 </p>
 
 The **Complete** tab lists the sagas, franchises and series you have started (at least one film
-seen), the canonical lists you have dipped into, then the directors and actors you keep coming back to, with your progress ("4 of 9 seen") and what is left. Each film is **seen** (Letterboxd, played
+seen), the canonical lists you have dipped into, your own Letterboxd lists, then the directors and actors you keep coming back to, with your progress ("4 of 9 seen") and what is left. Each film is **seen** (Letterboxd, played
 on the media server, or marked seen here), **available** (in the library and unwatched: tap it to
 open the film) or **missing** (not in the library, greyed out).
 
 Nothing is hand-written: groups are discovered from your own data and the TMDB cache. The
-exception is the canonical lists, which ship with the app.
+exceptions are the canonical lists, which ship with the app, and your own Letterboxd lists, which come from the export.
 
 - **Sagas**: the TMDB collection a seen film belongs to.
 - **Franchises**: collections merged when one's stem names the others and most of their films
@@ -267,6 +267,12 @@ exception is the canonical lists, which ship with the app.
 - A director's ordinary filmography, with recurring cast and themes, never becomes a saga. Some
   trilogies have no shared collection or keyword on TMDB (Park Chan-wook's Vengeance trilogy, for
   example), so they do not show up.
+- **Your Letterboxd lists**: each `lists/<name>.csv` in the export (a list you made on Letterboxd) is a group,
+  `lblist-<name>`, under the Lists chip. It always shows, even with nothing seen, in the list's own order (its
+  `Position`). The film table is found by its column names (`Position, Name, Year, URL`), not by line number.
+  Films are matched to TMDB by their Letterboxd URI, then by title and year in the library, then by a TMDB search;
+  a film that matches nothing is left out. A re-import replaces a list's films and removes the lists that are no
+  longer in the export. Nothing is fetched from letterboxd.com for this (only the export is read).
 - **Lists**: canonical lists bundled in `src/movienight/data/lists/` (every Academy Award Best
   Picture winner; the Sight and Sound 2022 critics' poll top 100, with its ranks). A list shows once
   you have seen one of its films (on Letterboxd, on the media server or marked seen here, in the
@@ -492,6 +498,10 @@ you roll back by restoring that copy together with the previous code.
    imported at start when its files change).
 
 Between exports, new diary entries arrive through RSS automatically (without their tags).
+
+Your own lists come from the export too: each `lists/*.csv` file is a Completionist group (see Completionist).
+The list files are read by the layout described there; that layout has not yet been checked against a real
+Letterboxd export (the test fixture in `tests/fixtures/export/lists/` is synthetic).
 
 </details>
 
