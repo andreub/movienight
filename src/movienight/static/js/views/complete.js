@@ -16,7 +16,7 @@ import { go, GROUP_EVENT } from '../state.js';
 import { h, fill, icon, poster, hueOf, errorBox, toast, announce, quoted } from '../dom.js';
 import { TV } from '../tvnav.js';
 import { mountTv } from './completetv.js';
-import { seerrEnabled, requestBadges, missingToRequest, requestFilms, seerrLogo } from '../seerr.js';
+import { seerrEnabled, requestBadges, missingToRequest, requestFilms, seerrLogo, REQUESTED_EVENT } from '../seerr.js';
 import { t } from '../i18n.js';
 import { groupReason } from '../labels.js';
 
@@ -96,6 +96,36 @@ function confirmRequest(n, name) {
     dlg.showModal();
   });
 }
+
+// Seerr's logo and N: asks for the group's films a request would add (not in the library, unseen, not requested in
+// Seerr). Shown only with Seerr connected and N > 0; the confirm asks first, then `onDone` runs. Call `paint()` once
+// it is in the page; a request made anywhere paints it again.
+export function requestButton(g, onDone) {
+  let missing = [];
+  const btn = h('button', { type: 'button', class: 'cgroup__req', hidden: true, onclick: async () => {
+    if (!missing.length || !(await confirmRequest(missing.length, g.name))) return;
+    btn.disabled = true;
+    const asked = await requestFilms(missing);
+    btn.disabled = false;
+    if (asked) onDone?.();
+  } });
+  btn.paint = async () => {
+    if (!seerrEnabled()) return;
+    const films = await missingToRequest(g.films);
+    if (!btn.isConnected) return;
+    missing = films;
+    btn.hidden = !films.length;
+    btn.replaceChildren(seerrLogo(), h('span', { class: 'cgroup__reqn', text: String(films.length) }));
+    btn.title = t('complete.requestMissing.aria', { n: films.length, name: g.name });
+    btn.setAttribute('aria-label', btn.title);
+  };
+  return btn;
+}
+let repaint = 0;
+window.addEventListener(REQUESTED_EVENT, () => {
+  clearTimeout(repaint);
+  repaint = setTimeout(() => { for (const b of document.querySelectorAll('.cgroup__req')) b.paint?.(); }, 30);
+});
 
 const STATE_LABEL = { available: t('complete.state.available'), seen: t('complete.state.seen'), missing: t('complete.state.missing') };
 
@@ -295,20 +325,8 @@ function mountList(root, toggle, group = null) {
 
     const person = PEOPLE.has(g.kind);
 
-    // Seerr's logo and N: the films a request would add (not in the library, unseen, not requested in Seerr).
-    // Shown only with Seerr connected and N > 0; the confirm asks first, then the groups are read again.
-    let missing = [];
-    const reqBtn = h('button', { type: 'button', class: 'cgroup__req', hidden: true, onclick: () => askRequest(g, missing, reqBtn) });
-    requestPaints.push(async () => {
-      if (!seerrEnabled()) return;
-      const films = await missingToRequest(g.films);
-      if (!reqBtn.isConnected) return;
-      missing = films;
-      reqBtn.hidden = !films.length;
-      reqBtn.replaceChildren(seerrLogo(), h('span', { class: 'cgroup__reqn', text: String(films.length) }));
-      reqBtn.setAttribute('aria-label', t('complete.requestMissing.aria', { n: films.length, name: g.name }));
-      reqBtn.title = t('complete.requestMissing.aria', { n: films.length, name: g.name });
-    });
+    const reqBtn = requestButton(g, () => { if (alive) load(); });
+    requestPaints.push(reqBtn.paint);
 
     grid.addEventListener('click', () => { anchorKey = g.key; });
 
@@ -332,14 +350,6 @@ function mountList(root, toggle, group = null) {
       grid,
       h('div', { class: 'cgroup__foot' }, moreBtn));
     return li;
-  }
-
-  async function askRequest(g, films, btn) {
-    if (!films.length || !(await confirmRequest(films.length, g.name))) return;
-    btn.disabled = true;
-    const asked = await requestFilms(films);
-    btn.disabled = false;
-    if (asked && alive) load();
   }
 
   function row(g, { action } = {}) {

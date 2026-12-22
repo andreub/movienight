@@ -13,7 +13,7 @@
 import { api } from '../api.js';
 import { h, fill, icon, poster, hueOf, errorBox, announce, isTyping } from '../dom.js';
 import { GROUP_EVENT } from '../state.js';
-import { openSagaFilm, KINDS, storedKind, storeKind, chipKind, kindOfKey } from './complete.js';
+import { openSagaFilm, requestButton, KINDS, storedKind, storeKind, chipKind, kindOfKey } from './complete.js';
 import { seerrEnabled, requestBadges } from '../seerr.js';
 import { t } from '../i18n.js';
 import { groupReason } from '../labels.js';
@@ -165,7 +165,8 @@ export function mountTv(root, { web = false, toolbar = null, target = null } = {
         }, h('span', { class: 'cprog__fill', style: { width: `${pct}%` } })),
         h('span', { class: 'ctv__count' }, h('strong', { text: String(g.seen) }), t('complete.progress.of', { total: g.total }),
           g.available ? h('span', { class: 'cprog__avail', text: ` · ${t('complete.progress.avail', { n: g.available })}` }) : null),
-        groupReason(g) ? h('span', { class: 'ctv__why', text: groupReason(g), title: groupReason(g), 'aria-label': groupReason(g) }) : null),
+        groupReason(g) ? h('span', { class: 'ctv__why', text: groupReason(g), title: groupReason(g), 'aria-label': groupReason(g) }) : null,
+        web ? requestButton(g) : null), // not on the TV: the D-pad only walks films and groups
       caption,
       row),
     h('p', { class: 'ctv__hint', 'aria-hidden': 'true' },
@@ -217,6 +218,7 @@ export function mountTv(root, { web = false, toolbar = null, target = null } = {
     } else {
       fill(stage, next);
     }
+    next.querySelector('.cgroup__req')?.paint();
     paintDots();
     el.scrollTop = 0; // never left scrolled (overflow: clip in CSS; this covers engines without it)
     const tiles = [...next.querySelectorAll('.ctv__film')];

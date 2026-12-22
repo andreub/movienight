@@ -1091,6 +1091,9 @@ main > .complete { max-width: 1040px; }
 }
 .cgroup__why + .cgroup__req { margin-left: 0; }
 .cgroup__req[hidden] { display: none; }
+/* in the Screen layout: beside the count, on its larger scale */
+.ctv__meta .cgroup__req { margin-left: 0; font-size: inherit; min-height: 2em; padding: 0 .7em 0 .4em; }
+.ctv__meta .cgroup__req .seerrlogo { width: 1.25em; height: 1.25em; }
 .cgroup__req::after { content: ""; position: absolute; inset: -8px -4px; } /* a 44px tap target around the small pill */
 .cgroup__req .seerrlogo { width: 18px; height: 18px; } /* as the Hide cross */
 .cgroup__req:hover:not(:disabled) { background: var(--seerr-bg-hi); }

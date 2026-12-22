@@ -497,3 +497,9 @@ def test_request_buttons_use_the_seerr_logo():
     assert "/static/seerr.svg" in (static / "js" / "seerr.js").read_text()
     for view in ("detail.js", "complete.js"):
         assert "seerrLogo()" in (static / "js" / "views" / view).read_text(), view
+
+
+def test_request_missing_is_in_both_layouts_of_complete():
+    views = Path(movienight.__file__).parent / "static" / "js" / "views"
+    assert "requestButton(g" in (views / "completetv.js").read_text()
+    assert "export function requestButton(g" in (views / "complete.js").read_text()
