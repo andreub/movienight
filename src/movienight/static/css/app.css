@@ -163,7 +163,7 @@ main > .tonight { max-width: none; }
 /* asks Seerr for a film: Seerr's logo on its own indigo, not the yellow of Play */
 .btn--seerr { background: var(--seerr-bg); border-color: var(--seerr-line); color: var(--paper); }
 .btn--seerr:hover:not(:disabled) { background: var(--seerr-bg-hi); }
-.seerrlogo { width: 26px; height: 26px; flex: none; display: block; }
+.seerrlogo { width: 1.15em; height: 1.15em; flex: none; display: block; } /* as .icon */
 .btn--ghost { background: rgb(255 255 255 / .06); border-color: var(--line); color: var(--paper); }
 .btn--ghost:hover:not(:disabled) { background: rgb(255 255 255 / .12); }
 .btn--quiet { background: none; color: var(--muted); padding: 0 12px; }
@@ -1085,13 +1085,14 @@ main > .complete { max-width: 1040px; }
 .cgroup__hide .icon { width: 18px; height: 18px; }
 /* Request the group's missing films, next to Hide: Seerr's logo and how many */
 .cgroup__req {
-  display: inline-flex; align-items: center; gap: 8px; margin-left: auto; flex: none;
-  min-height: 44px; padding: 0 14px 0 8px; border-radius: 999px; border: 1px solid var(--seerr-line);
+  position: relative; display: inline-flex; align-items: center; gap: 6px; margin-left: auto; flex: none;
+  min-height: 30px; padding: 0 10px 0 6px; font-size: .875rem; line-height: 1; border-radius: 999px; border: 1px solid var(--seerr-line);
   background: var(--seerr-bg); color: var(--paper); font-weight: 700;
 }
 .cgroup__why + .cgroup__req { margin-left: 0; }
 .cgroup__req[hidden] { display: none; }
-.cgroup__req .seerrlogo { width: 28px; height: 28px; }
+.cgroup__req::after { content: ""; position: absolute; inset: -8px -4px; } /* a 44px tap target around the small pill */
+.cgroup__req .seerrlogo { width: 18px; height: 18px; } /* as the Hide cross */
 .cgroup__req:hover:not(:disabled) { background: var(--seerr-bg-hi); }
 .cgroup__req:disabled { opacity: .6; cursor: progress; }
 
