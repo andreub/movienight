@@ -498,7 +498,7 @@ Between exports, new diary entries arrive through RSS automatically (without the
 ## Install as an app
 
 MovieNight is an installable web app (PWA): it opens in its own window with the MovieNight icon, without
-browser bars. Open the server in the browser first and sign in, then:
+browser bars. Open the server in the browser (signed in or on the sign-in page), then:
 
 - **Chrome or Edge** (desktop): the install icon in the address bar, or "Install MovieNight" in the menu.
 - **Safari on macOS**: File > Add to Dock.
@@ -506,7 +506,8 @@ browser bars. Open the server in the browser first and sign in, then:
 - **Chrome on Android**: "Install app" or "Add to Home screen" in the menu.
 
 The app files are `/manifest.webmanifest`, `/sw.js` (a service worker that only makes the app installable,
-it caches nothing) and the icons under `/static/icons/`; they load without a sign-in. The install prompt
+it caches nothing) and the icons under `/static/icons/` (the iOS one also at
+`/apple-touch-icon.png`, where iOS looks for it); they load without a sign-in. The install prompt
 needs HTTPS or `localhost`, so with a plain-HTTP address on another machine, install is not offered.
 
 ## Login

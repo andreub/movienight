@@ -36,7 +36,7 @@ MAX_PENDING = 200
 PUBLIC_PATHS = {"/healthz", "/login", "/login/oidc", "/login/callback", "/login/plex",
                 "/login/plex/callback", "/login/plex/tv", "/login/plex/code", "/login/jellyfin",
                 "/login/jellyfin/code", "/logout", "/logged-out", "/static/favicon.svg",
-                "/manifest.webmanifest", "/sw.js"}
+                "/manifest.webmanifest", "/sw.js", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"}
 PUBLIC_PREFIXES = ("/login/plex/code/", "/login/jellyfin/code/", "/static/icons/")   # app icons: the install prompt needs them
 CODE_COOKIE = "movienight_code"         # binds a TV code to the browser that asked for it
 CODE_SECONDS = 600                      # a TV code lives at most this long (plex.tv may say less)

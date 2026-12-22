@@ -4,12 +4,15 @@ import struct
 
 from movienight.app import STATIC_DIR
 from test_auth import make
+from test_auth_plex import make as make_plex
 
 ICONS = {  # served path -> pixel size; the manifest must list the first three
     "/static/icons/icon-192.png": 192,
     "/static/icons/icon-512.png": 512,
     "/static/icons/icon-512-maskable.png": 512,
     "/static/icons/apple-touch-icon.png": 180,
+    "/apple-touch-icon.png": 180,               # iOS asks for these two at the root
+    "/apple-touch-icon-precomposed.png": 180,
 }
 
 
@@ -68,3 +71,14 @@ def test_install_files_answer_without_a_session(tmp_path):
         for path in ("/manifest.webmanifest", "/sw.js", *ICONS):
             r = client.get(path)
             assert r.status_code == 200, path
+
+
+def test_sign_in_pages_link_the_app_icon_and_manifest(tmp_path):
+    """Added to the home screen from the sign-in page, iOS showed a plain letter instead of the icon."""
+    client, *_ = make_plex(tmp_path)
+    with client:
+        for path in ("/login", "/logged-out", "/login/plex/tv"):
+            r = client.get(path)
+            assert r.status_code == 200, path
+            assert "rel=apple-touch-icon sizes=180x180 href='/static/icons/apple-touch-icon.png'" in r.text, path
+            assert "rel=manifest href='/manifest.webmanifest'" in r.text, path
