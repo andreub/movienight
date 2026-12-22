@@ -38,7 +38,7 @@ network.
 - 🏷️ **Letterboxd tags as reference groups**: "Like my Sitges 2025" style filters.
 - 🎞️ **Plex or Jellyfin**: one media server at a time; Plex PIN login, Jellyfin user and password from the environment, or the token of a Quick Connect sign-in.
 - 👍 **Votes and "seen it" marks**: teach the recommender about films you never rated; optionally pushed back as played on the media server.
-- 🧩 **Completionist**: sagas, franchises, series, canonical lists (Oscars Best Picture, Sight and Sound 2022), your own Letterboxd lists, directors and actors, with what is left to watch.
+- 🧩 **Completionist**: sagas, franchises, series, canonical lists (Oscars Best Picture, Sight and Sound 2022), directors and actors, with what is left to watch.
 - 🙋 **Seerr requests** (optional): request missing films through Overseerr or Jellyseerr with your own account.
 - 📺 **Play on your TV**: Google Cast to Chromecasts and Android TVs (Plex), or any open Jellyfin app (Jellyfin).
 - 🤖 **Android TV app**: a separate app loads this UI; D-pad navigation built in.
