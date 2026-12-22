@@ -422,20 +422,23 @@ def score_candidates(history: list[Hist], cands: list[Cand], prof: Profile | Non
     return prof
 
 
-def calibrate(cands: list[Cand]) -> None:
-    """Map raw scores to 0-100: blend of a logistic around the median and the percentile rank.
+@dataclass
+class Calib:
+    ref: list[float]        # sorted taste values of the reference films
+    med: float
+    scale: float
 
-    The watchlist is left out of that scale and applied afterwards as a lift of half the
-    distance to the top. Inside the raw score it pushed every watchlist film to the same
-    ceiling, so they could not be told apart; this way they stay ordered by taste and a
-    weak watchlist film does not outrank a great match."""
-    def taste(c: Cand) -> float:
-        return c.raw - (W_WATCHLIST if c.on_watchlist else 0.0)
 
-    ref_src = [c for c in cands if not c.watched] or cands
+def taste(c: Cand) -> float:
+    """The raw score without the watchlist, which is applied as a lift after the scale (see calibrate)."""
+    return c.raw - (W_WATCHLIST if c.on_watchlist else 0.0)
+
+
+def calibration(cands: list[Cand]) -> Calib | None:
+    """The reference scale of a library: the unwatched films (all, if none is unwatched)."""
     if not cands:
-        return
-    ref = sorted(taste(c) for c in ref_src)
+        return None
+    ref = sorted(taste(c) for c in [c for c in cands if not c.watched] or cands)
     n = len(ref)
     med = ref[n // 2]
     q1, q3 = ref[n // 4], ref[min(n - 1, (3 * n) // 4)]
@@ -443,20 +446,54 @@ def calibrate(cands: list[Cand]) -> None:
     if scale < 1e-9:
         mean = sum(ref) / n
         scale = math.sqrt(sum((x - mean) ** 2 for x in ref) / n)
+    return Calib(ref, med, scale)
+
+
+def to_match(t: float, on_watchlist: bool, cal: Calib) -> int:
+    """A taste value on the library's 1-99 scale."""
+    ref, n = cal.ref, len(cal.ref)
+    if cal.scale < 1e-9 or n == 1:
+        z, p = 0.0, 0.5
+    else:
+        z = max(-8.0, min(8.0, (t - cal.med) / cal.scale))
+        lo, hi = bisect_left(ref, t), bisect_right(ref, t)
+        p = ((lo + hi - 1) / 2) / (n - 1)
+        p = max(0.0, min(1.0, p))
+    logistic = 1.0 / (1.0 + math.exp(-1.2 * z))
+    m = 0.5 * logistic + 0.5 * p
+    match = 100 * (0.06 + 0.9 * m)
+    if on_watchlist:
+        match += 0.5 * (99 - match)
+    return max(1, min(99, round(match)))
+
+
+def calibrate(cands: list[Cand]) -> None:
+    """Map raw scores to 0-100: blend of a logistic around the median and the percentile rank.
+
+    The watchlist is left out of that scale and applied afterwards as a lift of half the
+    distance to the top. Inside the raw score it pushed every watchlist film to the same
+    ceiling, so they could not be told apart; this way they stay ordered by taste and a
+    weak watchlist film does not outrank a great match."""
+    cal = calibration(cands)
+    if cal is None:
+        return
     for c in cands:
-        if scale < 1e-9 or n == 1:
-            z, p = 0.0, 0.5
-        else:
-            z = max(-8.0, min(8.0, (taste(c) - med) / scale))
-            lo, hi = bisect_left(ref, taste(c)), bisect_right(ref, taste(c))
-            p = ((lo + hi - 1) / 2) / (n - 1)
-            p = max(0.0, min(1.0, p))
-        logistic = 1.0 / (1.0 + math.exp(-1.2 * z))
-        m = 0.5 * logistic + 0.5 * p
-        match = 100 * (0.06 + 0.9 * m)
-        if c.on_watchlist:
-            match += 0.5 * (99 - match)
-        c.match = max(1, min(99, round(match)))
+        c.match = to_match(taste(c), c.on_watchlist, cal)
+
+
+def score_outside(meta: dict, tmdb_id: int | None, prof: Profile, idf: dict, cidx: dict, cal: Calib | None,
+                  weights: dict | None = None, on_watchlist: bool = False, vote: int | None = None) -> int | None:
+    """Match of a film outside the library (Complete: a missing film), from its TMDB details, on the
+    library's scale: the same components as `score_candidates` except `fresh` (library only) and `ai`.
+    It is not added to the calibration reference, so library scores do not move. None when `cal` is None
+    or the details are too thin to say anything (no genres and no directors)."""
+    if cal is None or not (meta.get("genres") or meta.get("directors")):
+        return None
+    w = {**DEFAULT_WEIGHTS, **(weights or {})}
+    vals = component_values(features(meta), meta, tmdb_id, lambda t: prof.stats[t], idf,
+                            cidx.get(tmdb_id, []) if tmdb_id else [])
+    t = sum(w[k] * v for k, (v, _) in vals.items()) + vote_boost(vote)
+    return to_match(t, on_watchlist, cal)
 
 
 # --------------------------------------------------------------------------- reference groups (tags)

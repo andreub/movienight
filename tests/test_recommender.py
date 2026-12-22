@@ -383,3 +383,38 @@ def test_animation_filter():
     assert ids(animation="exclude") == both - {21}
     # unlike the genre filter, the animation one still applies when facets skip genres
     assert 21 not in {c.id for c in queries.apply_filters(cands, queries.Filters(animation="exclude"), {}, skip_genre=True)}
+
+
+def test_calibration_empty():
+    assert rec.calibration([]) is None
+
+
+def test_score_outside_matches_an_identical_library_film():
+    hist, cands = world()
+    prof = rec.score_candidates(hist, cands, now=NOW)
+    c = next(c for c in cands if not c.watched and not c.on_watchlist and c.vote is None
+             and c.comps["fresh"][0] == 0 and "ai" not in c.comps)
+    got = rec.score_outside(c.meta, c.tmdb_id, prof, rec.build_idf(hist, cands), rec.collab_index(hist, prof),
+                            rec.calibration(cands))
+    assert got == c.match
+
+
+def test_score_outside_leaves_library_scores_alone():
+    hist, cands = world()
+    prof = rec.score_candidates(hist, cands, now=NOW)
+    snapshot = [(c.id, c.raw, c.match) for c in cands]
+    cal = rec.calibration(cands)
+    idf, cidx = rec.build_idf(hist, cands), rec.collab_index(hist, prof)
+    for m in (meta(["Crime"], ["Nicolas Refn"]), meta(["Horror"], year=1970, va=3.0)):
+        score = rec.score_outside(m, 999, prof, idf, cidx, cal, on_watchlist=True, vote=rec.LOVE)
+        assert score is not None and 1 <= score <= 99
+    assert [(c.id, c.raw, c.match) for c in cands] == snapshot
+
+
+def test_score_outside_thin_details():
+    hist, cands = world()
+    prof = rec.score_candidates(hist, cands, now=NOW)
+    idf, cidx = rec.build_idf(hist, cands), rec.collab_index(hist, prof)
+    cal = rec.calibration(cands)
+    assert rec.score_outside(meta([]), 999, prof, idf, cidx, cal) is None
+    assert rec.score_outside(meta(["Drama"]), 999, prof, idf, cidx, None) is None

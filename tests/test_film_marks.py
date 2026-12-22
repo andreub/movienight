@@ -244,3 +244,22 @@ def cc(client):
                       (f"keyword:{kid}", json.dumps(k), "2026-01-01T00:00:00Z"))
     client.app.state.engine.invalidate()
     return client
+
+
+def test_missing_film_scored_from_its_details(cc):
+    before = [(c.id, c.match) for c in cc.app.state.engine.get().cands]
+    details = {"id": 9001, "title": "Film 9001", "year": 2018, "genres": ["Drama"], "directors": ["Some Director"],
+               "vote_average": 7.5, "vote_count": 1000}
+    with db.session(cc.cfg.db_path) as c:
+        c.execute("INSERT OR REPLACE INTO tmdb_details(tmdb_id,json,fetched_at) VALUES(9001,?,'2026-01-01T00:00:00Z')",
+                  (json.dumps(details),))
+    f = cc.get("/api/films/9001").json()
+    assert f["in_library"] is False and 1 <= f["match"] <= 99
+    after = [(c.id, c.match) for c in cc.app.state.engine.get().cands]
+    assert after == before                                  # library scores and order untouched
+
+    thin = {"id": 9002, "title": "Film 9002", "year": 2018, "genres": [], "directors": []}
+    with db.session(cc.cfg.db_path) as c:
+        c.execute("INSERT OR REPLACE INTO tmdb_details(tmdb_id,json,fetched_at) VALUES(9002,?,'2026-01-01T00:00:00Z')",
+                  (json.dumps(thin),))
+    assert cc.get("/api/films/9002").json()["match"] is None

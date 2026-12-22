@@ -533,6 +533,19 @@ def movie_detail_json(c: rec.Cand, st: State, dismissed: dict, texts=i18n.ENGLIS
     return d
 
 
+def outside_match(st: State, meta: dict, tmdb_id: int, on_watchlist: bool = False, vote: int | None = None) -> int | None:
+    """Match of a film outside the library, from its TMDB details, on the library's scale (see rec.score_outside).
+    The shared inputs (idf, collaborative index, calibration) are cached on the state."""
+    if "idf" not in st.cache:
+        st.cache["idf"] = rec.build_idf(st.history, st.cands)
+    if "cidx" not in st.cache:
+        st.cache["cidx"] = rec.collab_index(st.history, st.profile)
+    if "calib" not in st.cache:
+        st.cache["calib"] = rec.calibration(st.cands)
+    return rec.score_outside(meta, tmdb_id, st.profile, st.cache["idf"], st.cache["cidx"], st.cache["calib"],
+                             st.weights, on_watchlist, vote)
+
+
 def film_json(conn: sqlite3.Connection, st: State, tmdb_id: int, base: dict | None = None,
               texts=i18n.ENGLISH) -> dict | None:
     """A film by TMDB id, in the library or not (Complete: seen and missing saga films), with how it was seen.
@@ -553,7 +566,8 @@ def film_json(conn: sqlite3.Connection, st: State, tmdb_id: int, base: dict | No
         return None
     m = c.meta if c is not None else det
     key = f"tmdb:{tmdb_id}"
-    lb = conn.execute("SELECT watched, rating, liked FROM lb_films WHERE tmdb_id=? ORDER BY watched DESC, rating IS NULL"
+    lb = conn.execute("SELECT watched, rating, liked, watchlist FROM lb_films WHERE tmdb_id=?"
+                      " ORDER BY watched DESC, rating IS NULL"
                       " LIMIT 1", (tmdb_id,)).fetchone()
     here = conn.execute("SELECT 1 FROM seen WHERE key=?", (key,)).fetchone() is not None
     vote = conn.execute("SELECT vote FROM votes WHERE key=?", (key,)).fetchone()
@@ -566,7 +580,11 @@ def film_json(conn: sqlite3.Connection, st: State, tmdb_id: int, base: dict | No
     return {
         "tmdb_id": tmdb_id,
         "movie_id": c.id if c is not None else None,
-        "match": c.match if c is not None else None,         # only library films are scored
+        # a missing film is scored from its TMDB details (fetched on demand by the panel), on the library's scale
+        "match": c.match if c is not None else (
+            outside_match(st, det, tmdb_id, bool(lb and lb["watchlist"] and not lb["watched"]),
+                          (vote[0] if vote else None) if not (lb and lb["rating"] is not None) else None)
+            if det else None),
         "title": loc.get("title") or texts.title(tmdb_id, (c.title if c is not None else None) or m.get("title") or base.get("title") or ""),
         "original_title": m.get("original_title") or None,
         "year": year,
