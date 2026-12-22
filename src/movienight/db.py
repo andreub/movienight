@@ -260,6 +260,43 @@ MIGRATIONS = [
         created TEXT NOT NULL
     );
     """,
+    # 19: the user's own Letterboxd lists (lists/<name>.csv in the export), completionist groups lblist-<slug>.
+    # A re-import rewrites each list's films and deletes the lists missing from the export. lb_films is untouched.
+    """
+    CREATE TABLE IF NOT EXISTS lb_lists (
+        id INTEGER PRIMARY KEY,
+        slug TEXT NOT NULL UNIQUE,      -- from the file name: path-safe, the tail of the group key
+        name TEXT NOT NULL,
+        description TEXT,
+        url TEXT,
+        updated_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS lb_list_films (
+        id INTEGER PRIMARY KEY,
+        list_id INTEGER NOT NULL REFERENCES lb_lists(id) ON DELETE CASCADE,
+        position INTEGER,               -- the list's order (Position column)
+        name TEXT NOT NULL,
+        year INTEGER,
+        norm_title TEXT NOT NULL,
+        uri TEXT,
+        tmdb_id INTEGER,
+        resolve_state INTEGER NOT NULL DEFAULT 0   -- 0 pending, 1 resolved, 2 not found
+    );
+    CREATE INDEX IF NOT EXISTS lb_list_films_list ON lb_list_films(list_id, position);
+    CREATE INDEX IF NOT EXISTS lb_list_films_tmdb ON lb_list_films(tmdb_id);
+    """,
+    # 20: match again the films tied to a TMDB film more than a year away from theirs: the search used to take
+    # another film with the same title (a remake's original). Back to pending; the next sync resolves them.
+    """
+    UPDATE lb_films SET tmdb_id=NULL, resolve_state=0 WHERE id IN (
+        SELECT f.id FROM lb_films f JOIN tmdb_details d ON d.tmdb_id=f.tmdb_id
+        WHERE ABS(CAST(substr(json_extract(d.json,'$.release_date'),1,4) AS INTEGER) - f.year) > 1
+          AND json_extract(d.json,'$.release_date') GLOB '[0-9][0-9][0-9][0-9]*');
+    UPDATE lb_list_films SET tmdb_id=NULL, resolve_state=0 WHERE id IN (
+        SELECT f.id FROM lb_list_films f JOIN tmdb_details d ON d.tmdb_id=f.tmdb_id
+        WHERE ABS(CAST(substr(json_extract(d.json,'$.release_date'),1,4) AS INTEGER) - f.year) > 1
+          AND json_extract(d.json,'$.release_date') GLOB '[0-9][0-9][0-9][0-9]*');
+    """,
 ]
 
 # meta keys that belong to one media server type: removed when the app switches to the other one

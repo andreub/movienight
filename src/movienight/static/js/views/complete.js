@@ -44,13 +44,16 @@ export function storeKind(kind) {
 }
 
 // How many groups a chip stands for, from the API's `counts` (All = every kind).
-// Keyword-detected series ("Cornetto Trilogy") are sagas to the user: they share the Sagas chip.
-export const chipKind = (kind) => (kind === 'series' ? 'collection' : kind);
+// Keyword-detected series ("Cornetto Trilogy") are sagas to the user: they share the Sagas chip; the user's own
+// Letterboxd lists (lblist) share the Lists chip.
+export const chipKind = (kind) => (kind === 'series' ? 'collection' : kind === 'lblist' ? 'list' : kind);
 
 export function kindCount(counts, id) {
   if (!counts) return null;
   if (!id) return Object.values(counts).reduce((a, b) => a + b, 0);
-  return id === 'collection' ? (counts.collection || 0) + (counts.series || 0) : counts[id] || 0;
+  if (id === 'collection') return (counts.collection || 0) + (counts.series || 0);
+  if (id === 'list') return (counts.list || 0) + (counts.lblist || 0);
+  return counts[id] || 0;
 }
 
 // A director's or actor's face (TMDB w185), or their initials on a colour of their own when TMDB has none.
@@ -325,6 +328,7 @@ function mountList(root, toggle, group = null) {
     }
 
     const person = PEOPLE.has(g.kind);
+    const lbList = g.kind === 'lblist';
 
     const reqBtn = requestButton(g, () => { if (alive) load(); });
     requestPaints.push(reqBtn.paint);
@@ -339,9 +343,9 @@ function mountList(root, toggle, group = null) {
     const li = h('li', { class: 'cgroup', 'data-key': g.key },
       h('div', { class: `cgroup__head${person ? ' cgroup__head--person' : ''}` },
         person ? face(g, 'cgroup__face') : null,
-        person
+        person || lbList
           ? h('div', { class: 'cgroup__who' },
-            h('span', { class: 'cgroup__kind', text: g.kind === 'director' ? t('complete.director') : t('complete.actor') }),
+            h('span', { class: 'cgroup__kind', text: lbList ? t('complete.kind.lblist') : g.kind === 'director' ? t('complete.director') : t('complete.actor') }),
             h('h2', { class: 'cgroup__name', text: g.name }))
           : h('h2', { class: 'cgroup__name', text: g.name }),
         groupReason(g) ? h('span', { class: 'cgroup__why', text: groupReason(g), title: groupReason(g), 'aria-label': groupReason(g) }) : null,

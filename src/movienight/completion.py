@@ -22,9 +22,13 @@ Then canonical lists, bundled with the app (data/lists/*.json, built by scripts/
 runtime): **list**, e.g. every Best Picture winner or the Sight and Sound 2022 poll, once one of their films is seen.
 They have no order of their own either.
 
+Then the user's own Letterboxd lists from the export (lists/*.csv, table lb_lists): **lblist**, always shown, even
+with nothing seen, in the order of the list (Position). Films not resolved to TMDB, or without stored details yet,
+are left out.
+
 Groups are built from the engine state plus the cached TMDB tables (tmdb_collections, tmdb_lookups,
 tmdb_details, tmdb_person_credits), memoised on the state like tags.py. Keys are path-safe: collection-556,
-franchise-spider-man, series-357318, director-525, actor-6193, list-oscars-best-picture.
+franchise-spider-man, series-357318, director-525, actor-6193, list-oscars-best-picture, lblist-my-favourites.
 """
 from __future__ import annotations
 
@@ -40,7 +44,7 @@ from . import library, tmdb
 from .recommender import RATING_GOOD
 
 SAGA_KINDS = ("collection", "franchise", "series")
-LIST_KINDS = ("list",)
+LIST_KINDS = ("list", "lblist")
 PEOPLE_KINDS = ("director", "actor")
 KINDS = SAGA_KINDS + LIST_KINDS + PEOPLE_KINDS
 LISTS_DIR = Path(__file__).parent / "data" / "lists"
@@ -516,6 +520,27 @@ def _list_groups(seen: set[int]) -> list[dict]:
     return groups
 
 
+def _lb_list_groups(conn: sqlite3.Connection) -> list[dict]:
+    """The user's Letterboxd lists (lb_lists) with their films in Position order. Always present, even with nothing
+    seen: the user made the list. A film needs a TMDB id and stored details (its title, poster, date)."""
+    out: dict[str, dict] = {}
+    for r in conn.execute(
+            "SELECT l.slug, l.name, f.position, f.tmdb_id, d.json FROM lb_lists l"
+            " JOIN lb_list_films f ON f.list_id=l.id JOIN tmdb_details d ON d.tmdb_id=f.tmdb_id"
+            " WHERE f.tmdb_id IS NOT NULL AND d.json != '{}' ORDER BY l.slug, f.position IS NULL, f.position, f.rowid"):
+        g = out.get(r["slug"])
+        if g is None:
+            g = out[r["slug"]] = {"key": f"lblist-{r['slug']}", "kind": "lblist", "name": r["name"], "films": [],
+                                  "ordered": True}
+        if any(f["tmdb_id"] == r["tmdb_id"] for f in g["films"]):
+            continue
+        film = _film({**json.loads(r["json"] or "{}"), "id": r["tmdb_id"]})
+        if r["position"] is not None:
+            film["rank"] = r["position"]
+        g["films"].append(film)
+    return list(out.values())
+
+
 def keep_credit(p: dict, seen: set[int], today: str) -> bool:
     """A filmography credit worth listing: released, not a documentary or a TV film, voted on by PERSON_MIN_VOTES
     people, unless it came out within the recent window (RECENT_FULL_DAYS), when it has had no time to gather votes.
@@ -796,7 +821,7 @@ def build(st, conn: sqlite3.Connection) -> list[dict]:
     seen = _seen(st) | set(_tmdb_keyed(conn, "seen"))      # + films marked seen here that are not in the library
     avail = _available(st, dismissed)
     aff = genre_affinity(st)
-    raw = _raw_groups(conn, seen) + _list_groups(seen) + _people_groups(conn, seen, set(avail), aff)
+    raw = _raw_groups(conn, seen) + _list_groups(seen) + _lb_list_groups(conn) + _people_groups(conn, seen, set(avail), aff)
     need = {f["tmdb_id"] for g in raw for f in g["films"] if not f.get("backdrop_path")}
     backdrops = {r[0]: r[1] for r in conn.execute(
         "SELECT tmdb_id, json_extract(json,'$.backdrop_path') FROM tmdb_details"
@@ -877,6 +902,10 @@ def localize(g: dict, texts, names: dict | None = None) -> dict:
     return out
 
 
+# the kind chips that stand for more than one kind: Sagas (keyword series too), Lists (Letterboxd lists too)
+CHIP_KINDS = {"collection": ("collection", "series"), "list": ("list", "lblist")}
+
+
 def overview(st, conn: sqlite3.Connection, kind: str | None = None, show_hidden: bool = False, texts=None) -> dict:
     """Groups in progress, finished ones (shown collapsed) and, with `show_hidden`, the hidden ones. `kind=collection`
     (the Sagas chip) also takes the keyword series; `counts` (groups in progress, as the chips show) stays per raw kind."""
@@ -884,7 +913,7 @@ def overview(st, conn: sqlite3.Connection, kind: str | None = None, show_hidden:
     hidden = hidden_keys(conn)
     visible = [g for g in groups if g["key"] not in hidden]
     counts = {k: sum(g["kind"] == k and not g["complete"] for g in visible) for k in KINDS}  # what `groups` holds
-    pick = (lambda g: g["kind"] in (("collection", "series") if kind == "collection" else (kind,))) if kind else (lambda g: True)
+    pick = (lambda g: g["kind"] in CHIP_KINDS.get(kind, (kind,))) if kind else (lambda g: True)
     return {
         "groups": [public(g, hidden, texts) for g in visible if pick(g) and not g["complete"]],
         "completed": [public(g, hidden, texts) for g in visible if pick(g) and g["complete"]],

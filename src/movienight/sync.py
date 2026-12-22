@@ -600,7 +600,7 @@ class SyncManager:
         try:
             # any failure in one phase (TMDB error, 5xx HTTPStatusError, ...) must not skip the later ones, _recs
             # included: progress is saved per item, so the next sync resumes
-            phases = [self._resolve, self._details]
+            phases = [self._resolve, self._resolve_lists, self._details]
             if self.cfg.completionist:          # MOVIENIGHT_COMPLETIONIST=0: no collection/search/keyword/person lookups
                 phases += [self._collections, self._people]
             phases.append(self._recs)
@@ -696,10 +696,40 @@ class SyncManager:
 
         await self._batches(todo, lambda r: self.tmdb.search(r["name"], r["year"]), done)
 
+    async def _resolve_lists(self, conn) -> None:
+        """TMDB ids of the films on the user's Letterboxd lists, in order: the film's Letterboxd URI in lb_films,
+        then the library by (norm_title, year), then TMDB search. Same states as lb_films (0 pending, 1, 2)."""
+        rows = conn.execute(
+            "SELECT id, name, year, norm_title, uri FROM lb_list_films WHERE tmdb_id IS NULL AND resolve_state=0"
+        ).fetchall()
+        if not rows:
+            return
+        library_ids = {}
+        for r in conn.execute("SELECT title, year, tmdb_id FROM media_items WHERE tmdb_id IS NOT NULL"):
+            library_ids.setdefault((norm_title(r["title"]), r["year"]), r["tmdb_id"])
+        todo = []
+        for r in rows:
+            hit = conn.execute("SELECT tmdb_id FROM lb_films WHERE uri=? AND tmdb_id IS NOT NULL",
+                               (r["uri"],)).fetchone() if r["uri"] else None
+            tid = hit[0] if hit else library_ids.get((r["norm_title"], r["year"]))
+            if tid:
+                conn.execute("UPDATE lb_list_films SET tmdb_id=?, resolve_state=1 WHERE id=?", (tid, r["id"]))
+            else:
+                todo.append(r)
+        conn.commit()
+
+        def done(row, tid):
+            conn.execute("UPDATE lb_list_films SET tmdb_id=?, resolve_state=? WHERE id=?",
+                         (tid, 1 if tid else 2, row["id"]))
+            conn.commit()
+
+        await self._batches(todo, lambda r: self.tmdb.search(r["name"], r["year"]), done)
+
     async def _details(self, conn) -> None:
         ids = [r[0] for r in conn.execute(
             "SELECT tmdb_id FROM lb_films WHERE tmdb_id IS NOT NULL AND (watched=1 OR liked=1)"
             " UNION SELECT tmdb_id FROM movies WHERE tmdb_id IS NOT NULL"
+            " UNION SELECT tmdb_id FROM lb_list_films WHERE tmdb_id IS NOT NULL"
         ) if not conn.execute("SELECT 1 FROM tmdb_details WHERE tmdb_id=?", (r[0],)).fetchone()]
         # backfill: library films whose stored details predate release_date
         have = set(ids)

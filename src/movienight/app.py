@@ -1200,7 +1200,7 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
     # (MOVIENIGHT_COMPLETIONIST=0: not mounted, so every /api/completions* answers 404)
     if cfg.completionist:
         @app.get("/api/completions")
-        def completions(request: Request, kind: Literal["collection", "franchise", "series", "list", "director", "actor"] | None = None, hidden: bool = False):
+        def completions(request: Request, kind: Literal["collection", "franchise", "series", "list", "lblist", "director", "actor"] | None = None, hidden: bool = False):
             st = engine().get()
             tx = texts(request, st)
             c = conn()
