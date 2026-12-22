@@ -148,6 +148,9 @@ export function seerrReturn() {
   }
 }
 
+// Seerr's own logo, for the buttons that ask it for films (decorative: the button carries the words).
+export const seerrLogo = () => h('img', { class: 'seerrlogo', src: '/static/seerr.svg', alt: '', width: 24, height: 24 });
+
 // ---- states
 // The quiet chip in the panel, and the tiny badge on a Complete poster (none for `none`).
 export const CHIP = { requested: t('seerr.requested'), available: t('seerr.availableSoon') };

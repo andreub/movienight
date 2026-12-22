@@ -169,7 +169,6 @@
  "complete.hide": "Ocultar",
  "complete.hide.aria": "Ocultar {name}",
  "complete.hide.error": "No se ha podido ocultar.",
- "complete.requestMissing": "Pedir las que faltan ({n})",
  "complete.requestMissing.aria": "Pedir las {n} películas que faltan de {name}",
  "complete.requestMissing.confirm.title": "¿Pedir {n} películas?",
  "complete.requestMissing.confirm.text": "MovieNight pedirá a Seerr, con tu cuenta, las {n} películas de {name} que faltan en tu biblioteca y que aún no están pedidas.",

@@ -8,7 +8,7 @@ import { setSeen, setSeenVote, isSeen, rememberSeen, OUTCOMES } from '../seen.js
 import { parse, href, showGroup } from '../state.js';
 import { serverName } from '../status.js';
 import { TV } from '../tvnav.js';
-import { seerrEnabled, seerrState, requestFilm, stateChip, CHIP } from '../seerr.js';
+import { seerrEnabled, seerrState, requestFilm, seerrLogo, stateChip, CHIP } from '../seerr.js';
 import { seenMsg, seenVoteMsg, unseenMsg, voteMsg, hideMsg, neverMsg, unhideMsg, UNMARK_LABEL } from '../messages.js';
 import { t, lang } from '../i18n.js';
 import { genreList, becauseText } from '../labels.js';
@@ -235,7 +235,7 @@ async function loadFilm(tmdbId) {
 function notInLibrary(f) {
   if (f.request === 'none') {
     return h('button', {
-      type: 'button', class: 'btn btn--primary', 'data-act': 'request', title: t('detail.request.title'),
+      type: 'button', class: 'btn btn--seerr', 'data-act': 'request', title: t('detail.request.title'),
       onclick: async (e) => {
         const btn = e.currentTarget;
         btn.disabled = true;
@@ -243,7 +243,7 @@ function notInLibrary(f) {
         if (state && currentId === `tmdb:${f.tmdb_id}`) load({ quiet: true, focus: '[data-act="seen"], .votes__btn' });
         else btn.disabled = false;
       },
-    }, icon('download'), t('detail.request'));
+    }, seerrLogo(), t('detail.request'));
   }
   if (f.request && CHIP[f.request]) return stateChip(f.request);
   return h('button', { type: 'button', class: 'btn btn--primary', disabled: true }, icon('play'), t('detail.notInLibrary'));

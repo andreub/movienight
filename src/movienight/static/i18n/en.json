@@ -169,7 +169,6 @@
  "complete.hide": "Hide",
  "complete.hide.aria": "Hide {name}",
  "complete.hide.error": "Could not hide it.",
- "complete.requestMissing": "Request missing ({n})",
  "complete.requestMissing.aria": "Request the {n} missing films of {name}",
  "complete.requestMissing.confirm.title": "Request {n} films?",
  "complete.requestMissing.confirm.text": "MovieNight asks Seerr, as your account, for the {n} films of {name} that are missing from your library and not requested yet.",

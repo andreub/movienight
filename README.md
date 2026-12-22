@@ -353,12 +353,12 @@ exception is the canonical lists, which ship with the app.
     `MOVIENIGHT_LOGIN`; Connect also serves to reconnect.
     The *Open Jellyfin* link uses `MOVIENIGHT_JELLYFIN_PUBLIC_URL` / `MOVIENIGHT_JELLYFIN_URL`, assuming Seerr uses the
     same Jellyfin server.
-  - Connected users get **Request** in place of the disabled Play in the panel of a film missing from the library,
+  - Connected users get **Request** (with Seerr's logo) in place of the disabled Play in the panel of a film missing from the library,
     then a quiet chip: *Requested* (pending or approved in Seerr) or *Available soon* (Seerr has it; it appears in
     the library after the next sync). Missing posters on Complete (List and Screen) carry the same state as a small
     badge. Users who have not connected see none of this.
   - Each Completionist group (sagas, filmographies, lists, directors, actors) with films still to get shows
-    **Request missing (N)** next to Hide, when Seerr is connected and N > 0. N counts the films not seen, not in the
+    a button with Seerr's logo and N next to Hide, when Seerr is connected and N > 0: request the missing films. N counts the films not seen, not in the
     library and not requested or available in Seerr. A confirm dialog comes first; then MovieNight asks Seerr for
     those films as the user, one by one, and reloads the group. Films already requested or available are skipped;
     an expired session or an account that may not request stops the run (the rest are not sent).
@@ -778,7 +778,8 @@ endorsed by any of them.
 The bundled Completionist lists in `src/movienight/data/lists/` follow the Academy Awards Best Picture winners and the
 BFI Sight and Sound 2022 critics' poll; the film details and images in them come from TMDB.
 
-The frontend has no bundled third-party JavaScript, CSS or icons. Its two fonts (Atkinson Hyperlegible, Big Shoulders
+The frontend has no bundled third-party JavaScript or CSS. The Seerr logo (`static/seerr.svg`) comes from the
+[Seerr](https://github.com/seerr-team/seerr) project (MIT). The two fonts (Atkinson Hyperlegible, Big Shoulders
 Display) are loaded from Google Fonts and are licensed under the SIL Open Font License 1.1.
 
 ## License

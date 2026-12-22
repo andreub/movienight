@@ -16,7 +16,7 @@ import { go, GROUP_EVENT } from '../state.js';
 import { h, fill, icon, poster, hueOf, errorBox, toast, announce, quoted } from '../dom.js';
 import { TV } from '../tvnav.js';
 import { mountTv } from './completetv.js';
-import { seerrEnabled, requestBadges, missingToRequest, requestFilms } from '../seerr.js';
+import { seerrEnabled, requestBadges, missingToRequest, requestFilms, seerrLogo } from '../seerr.js';
 import { t } from '../i18n.js';
 import { groupReason } from '../labels.js';
 
@@ -90,7 +90,7 @@ function confirmRequest(n, name) {
         h('p', { class: 'confirm__text', text: t('complete.requestMissing.confirm.text', { n, name }) }),
         h('div', { class: 'confirm__actions' },
           h('button', { type: 'submit', value: 'cancel', class: 'btn btn--ghost', text: t('common.cancel') }),
-          h('button', { type: 'submit', value: 'ok', class: 'btn btn--primary', text: t('complete.requestMissing.confirm.ok', { n }) }))));
+          h('button', { type: 'submit', value: 'ok', class: 'btn btn--seerr' }, seerrLogo(), t('complete.requestMissing.confirm.ok', { n })))));
     document.body.append(dlg);
     dlg.addEventListener('close', () => { resolve(dlg.returnValue === 'ok'); dlg.remove(); }, { once: true });
     dlg.showModal();
@@ -295,7 +295,7 @@ function mountList(root, toggle, group = null) {
 
     const person = PEOPLE.has(g.kind);
 
-    // "Request missing (N)": the films a request would add (not in the library, unseen, not requested in Seerr).
+    // Seerr's logo and N: the films a request would add (not in the library, unseen, not requested in Seerr).
     // Shown only with Seerr connected and N > 0; the confirm asks first, then the groups are read again.
     let missing = [];
     const reqBtn = h('button', { type: 'button', class: 'cgroup__req', hidden: true, onclick: () => askRequest(g, missing, reqBtn) });
@@ -305,7 +305,7 @@ function mountList(root, toggle, group = null) {
       if (!reqBtn.isConnected) return;
       missing = films;
       reqBtn.hidden = !films.length;
-      reqBtn.textContent = t('complete.requestMissing', { n: films.length });
+      reqBtn.replaceChildren(seerrLogo(), h('span', { class: 'cgroup__reqn', text: String(films.length) }));
       reqBtn.setAttribute('aria-label', t('complete.requestMissing.aria', { n: films.length, name: g.name }));
       reqBtn.title = t('complete.requestMissing.aria', { n: films.length, name: g.name });
     });

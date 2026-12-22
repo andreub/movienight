@@ -3,12 +3,14 @@
 plex.tv and Seerr are mock transports: no real instance is ever contacted."""
 import json
 import sqlite3
+from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+import movienight
 from movienight import db, seerr
 from movienight.app import create_app
 from movienight.config import Config
@@ -487,3 +489,11 @@ def test_migration_15(tmp_path):
     assert cols["user_id"][5] == 1                                  # primary key
     conn.execute("INSERT INTO seerr_sessions(user_id, cookie, connected_at) VALUES('u', 'c', 'now')")
     assert conn.execute("SELECT expired FROM seerr_sessions").fetchone()[0] == 0
+
+
+def test_request_buttons_use_the_seerr_logo():
+    static = Path(movienight.__file__).parent / "static"
+    assert (static / "seerr.svg").read_text().startswith("<svg")
+    assert "/static/seerr.svg" in (static / "js" / "seerr.js").read_text()
+    for view in ("detail.js", "complete.js"):
+        assert "seerrLogo()" in (static / "js" / "views" / view).read_text(), view
