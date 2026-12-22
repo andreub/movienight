@@ -22,7 +22,7 @@ import httpx
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi import Path as PathParam
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
@@ -1676,6 +1676,16 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
             if request.url.path.startswith(("/static/js/", "/static/css/", "/static/i18n/")) and resp.status_code < 400:
                 resp.headers["Cache-Control"] = "no-cache"
             return resp
+
+    # The PWA files live at the root (a service worker's scope is its directory) and must answer without a session.
+    @app.get("/manifest.webmanifest", include_in_schema=False)
+    def web_manifest():
+        return FileResponse(STATIC_DIR / "manifest.webmanifest", media_type="application/manifest+json")
+
+    @app.get("/sw.js", include_in_schema=False)
+    def service_worker():
+        return FileResponse(STATIC_DIR / "sw.js", media_type="text/javascript",
+                            headers={"Cache-Control": "no-cache"})
 
     @app.get("/", include_in_schema=False)
     def index():

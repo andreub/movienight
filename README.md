@@ -54,7 +54,7 @@ network.
 - [Quick start](#quick-start)
 - [Configuration](#configuration)
 - [Feature guides](#feature-guides): votes, tags, Completionist, TV, media server, Letterboxd refresh
-- [Login](#login) · [AI chat](#ai-chat-optional) · [Privacy](#privacy) · [Health](#health)
+- [Install as an app](#install-as-an-app) · [Login](#login) · [AI chat](#ai-chat-optional) · [Privacy](#privacy) · [Health](#health)
 - [Releases and deployment](#releases-and-deployment)
 - [Testing](#testing)
 - [Project layout](#project-layout)
@@ -495,6 +495,20 @@ Between exports, new diary entries arrive through RSS automatically (without the
 
 </details>
 
+## Install as an app
+
+MovieNight is an installable web app (PWA): it opens in its own window with the MovieNight icon, without
+browser bars. Open the server in the browser first and sign in, then:
+
+- **Chrome or Edge** (desktop): the install icon in the address bar, or "Install MovieNight" in the menu.
+- **Safari on macOS**: File > Add to Dock.
+- **Safari on iPhone or iPad**: Share > Add to Home Screen.
+- **Chrome on Android**: "Install app" or "Add to Home screen" in the menu.
+
+The app files are `/manifest.webmanifest`, `/sw.js` (a service worker that only makes the app installable,
+it caches nothing) and the icons under `/static/icons/`; they load without a sign-in. The install prompt
+needs HTTPS or `localhost`, so with a plain-HTTP address on another machine, install is not offered.
+
 ## Login
 
 With Plex the default is "Sign in with Plex": only the Plex account the app belongs to gets in
@@ -723,7 +737,7 @@ src/movienight/            FastAPI app (app.py), sync jobs (sync.py), SQLite sto
   plex.py, jellyfin.py     Media server clients (servers.py picks one); Jellyfin remote play
   seerr.py, cast.py        Seerr requests, Google Cast playback
   auth.py, chat.py         Login (Plex / Jellyfin Quick Connect / OIDC) and the optional AI chat
-  static/                  Vanilla JS/CSS frontend (no build step)
+  static/                  Vanilla JS/CSS frontend (no build step), PWA manifest, service worker and icons
   data/lists/              Bundled canonical lists for Completionist
 tests/                     pytest suite
 scripts/deploy.sh          Deploy / preview deploy to your server
