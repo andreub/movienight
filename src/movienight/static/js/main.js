@@ -92,6 +92,9 @@ subscribe((s) => {
   if (current.name && wasReady !== s.ready) render(parse());
 });
 
+// Service worker only so the browser offers "Install app" (see sw.js); it caches nothing.
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+
 // Status decides between onboarding and the app, so wait for it (briefly) before the first render.
 await Promise.race([refreshStatus(), new Promise((r) => setTimeout(r, 1500))]);
 onRoute(render);

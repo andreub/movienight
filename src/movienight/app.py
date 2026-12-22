@@ -22,7 +22,7 @@ import httpx
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi import Path as PathParam
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
@@ -282,6 +282,13 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
         return JSONResponse({"detail": "Internal server error", "code": "server.internal", "params": {}}, status_code=500)
 
     # ---- login (see auth.py): Plex account, Jellyfin Quick Connect and/or OIDC; nothing here runs when login is off
+    # Also on the sign-in pages: "Add to Home Screen" from there must get the icon and the app window too.
+    _HEAD_LINKS = ("<link rel=icon href='/static/favicon.svg'>"
+                   "<link rel=apple-touch-icon sizes=180x180 href='/static/icons/apple-touch-icon.png'>"
+                   "<link rel=manifest href='/manifest.webmanifest'>"
+                   "<meta name=apple-mobile-web-app-capable content=yes>"
+                   "<meta name=apple-mobile-web-app-title content=MovieNight>")
+
     def _page(title: str, body: str, status: int = 200, links: list[tuple[str, str]] | None = None,
               script: str = "", lang: str = i18n.DEFAULT) -> HTMLResponse:
         buttons = "".join(
@@ -290,7 +297,7 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
             f"{html.escape(label)}</a></p>" for label, href in (links if links is not None else [(i18n.page_text(lang, "signin"), "/login")]))
         return HTMLResponse(
             f"<!doctype html><html lang={lang}><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
-            f"<title>{html.escape(title)} · MovieNight</title><link rel=icon href='/static/favicon.svg'>"
+            f"<title>{html.escape(title)} · MovieNight</title>{_HEAD_LINKS}"
             "<body style='font:18px system-ui;background:#14122b;color:#f3efe6;display:grid;place-items:center;"
             "min-height:90vh;text-align:center;padding:24px;margin:0'>"
             "<style>a:focus-visible,button:focus-visible{outline:4px solid #f3efe6;outline-offset:4px}</style><main>"
@@ -339,7 +346,7 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
         link = f"<a href='{html.escape(link_url)}' target=_blank rel=noopener>{html.escape(link_text)}</a>"
         return HTMLResponse(
             f"<!doctype html><html lang={lang}><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
-            f"<title>{tx('code.title')} · MovieNight</title><link rel=icon href='/static/favicon.svg'>"
+            f"<title>{tx('code.title')} · MovieNight</title>{_HEAD_LINKS}"
             "<body style='font:20px system-ui;background:#14122b;color:#f3efe6;display:grid;place-items:center;"
             "min-height:90vh;text-align:center;padding:24px;margin:0'>"
             "<style>a{color:#f5b942}a:focus-visible,button:focus-visible{outline:4px solid #f3efe6;outline-offset:4px}"
@@ -1697,6 +1704,22 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
             if request.url.path.startswith(("/static/js/", "/static/css/", "/static/i18n/")) and resp.status_code < 400:
                 resp.headers["Cache-Control"] = "no-cache"
             return resp
+
+    # The PWA files live at the root (a service worker's scope is its directory) and must answer without a session.
+    @app.get("/manifest.webmanifest", include_in_schema=False)
+    def web_manifest():
+        return FileResponse(STATIC_DIR / "manifest.webmanifest", media_type="application/manifest+json")
+
+    # iOS also asks for the icon at the root, whatever the page links to.
+    @app.get("/apple-touch-icon.png", include_in_schema=False)
+    @app.get("/apple-touch-icon-precomposed.png", include_in_schema=False)
+    def apple_touch_icon():
+        return FileResponse(STATIC_DIR / "icons" / "apple-touch-icon.png", media_type="image/png")
+
+    @app.get("/sw.js", include_in_schema=False)
+    def service_worker():
+        return FileResponse(STATIC_DIR / "sw.js", media_type="text/javascript",
+                            headers={"Cache-Control": "no-cache"})
 
     @app.get("/", include_in_schema=False)
     def index():
