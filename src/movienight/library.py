@@ -566,6 +566,7 @@ def film_json(conn: sqlite3.Connection, st: State, tmdb_id: int, base: dict | No
     return {
         "tmdb_id": tmdb_id,
         "movie_id": c.id if c is not None else None,
+        "match": c.match if c is not None else None,         # only library films are scored
         "title": loc.get("title") or texts.title(tmdb_id, (c.title if c is not None else None) or m.get("title") or base.get("title") or ""),
         "original_title": m.get("original_title") or None,
         "year": year,

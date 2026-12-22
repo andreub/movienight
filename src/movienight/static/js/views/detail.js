@@ -341,7 +341,8 @@ function renderFilm(f) {
         h('p', { class: 'meta' },
           f.year ? h('span', { text: String(f.year) }) : null,
           runtime(f.runtime) ? h('span', { text: runtime(f.runtime) }) : null,
-          f.genres?.length ? h('span', { text: genreList(f.genres) }) : null))),
+          f.genres?.length ? h('span', { text: genreList(f.genres) }) : null)),
+      f.match != null ? matchStub(f.match) : null), // null outside the library: only its films are scored
     h('div', { class: 'detail__actions' },
       f.in_library ? playControl(f) : notInLibrary(f),
       !f.seen ? h('button', { type: 'button', class: 'btn btn--ghost', 'data-act': 'seen', title: OUTCOMES[1].label,

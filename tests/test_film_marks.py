@@ -36,6 +36,16 @@ def test_missing_film_panel_from_the_group(cc):
     assert cc.post("/api/films/424242/seen", json={"seen": True}).status_code == 404
 
 
+def test_film_panel_has_the_match_of_library_films_only(cc):
+    st = cc.app.state.engine.get()
+    c = next(x for x in st.cands if x.tmdb_id and not x.watched)
+    assert cc.post(f"/api/films/{c.tmdb_id}/seen", json={"seen": True}).status_code == 200       # seen: opens this panel
+    f = cc.get(f"/api/films/{c.tmdb_id}").json()
+    assert f["seen"] and f["movie_id"] == c.id
+    assert f["match"] == cc.get(f"/api/movies/{c.id}").json()["match"] and 1 <= f["match"] <= 99
+    assert cc.get("/api/films/9001").json()["match"] is None                             # not in the library
+
+
 def test_mark_outside_library_then_it_arrives(cc):
     r = cc.post("/api/films/9001/seen", json={"seen": True, "vote": 2})
     assert r.status_code == 200 and r.json() == {"ok": True}
