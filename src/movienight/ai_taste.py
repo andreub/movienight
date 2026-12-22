@@ -427,8 +427,11 @@ async def _score_top(conn, caller: Caller, cands, history) -> str:
 
 
 def adopted_scores(conn) -> tuple[dict[str, float], float]:
-    """({film_key: score in -1..1}, weight) of the current version when the validation adopted it."""
+    """({film_key: score in -1..1}, weight) of the current version when the validation adopted it and the job is
+    on: with MOVIENIGHT_AI_TASTE off or no provider, scores adopted earlier stay stored but are not used."""
     try:
+        if not enabled():
+            return {}, 0.0
         st = load_state(conn)
         v = st["validated"] or {}
         w = float(v.get("weight") or 0.0)

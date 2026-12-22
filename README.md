@@ -610,6 +610,8 @@ least 0.02 and an improvement in 3 of 5 folds). Otherwise it has no effect.
   the chat keeps the rest of `MOVIENIGHT_AI_DAILY_TOKENS`. The job also stops at that daily limit and at the
   monthly budget, which it shares with the chat. A stopped job continues the next day from its saved replies.
 - An AI error never stops a sync; the last adopted scores stay in use.
+- Switching it off (removing `MOVIENIGHT_AI_TASTE` or the provider) takes the component out of the ranking at once;
+  the stored scores are kept and are used again if you switch it back on.
 - Measured result: on a library with about 250 rated films the test failed (mean gain −0.04; in 4 of 5 folds the
   best AI weight was 0), so the feature is kept off and the code stays for reference. An offline experiment,
   `scripts/ai_taste_experiment.py`, had shown only a small gain (+0.03 over 3 splits) that was within noise.
