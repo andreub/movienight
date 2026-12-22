@@ -244,7 +244,8 @@ The RSS feed carries no tags, so new tags arrive with the next export.
 The **Complete** tab lists the sagas, franchises and series you have started (at least one film
 seen), the canonical lists you have dipped into, your own Letterboxd lists, then the directors and actors you keep coming back to, with your progress ("4 of 9 seen") and what is left. Each film is **seen** (Letterboxd, played
 on the media server, or marked seen here), **available** (in the library and unwatched: tap it to
-open the film) or **missing** (not in the library, greyed out).
+open the film) or **missing** (not in the library, greyed out). Films in
+the library, seen or not, show their match score in the panel; the others are not scored.
 
 Nothing is hand-written: groups are discovered from your own data and the TMDB cache. The
 exceptions are the canonical lists, which ship with the app, and your own Letterboxd lists, which come from the export.
