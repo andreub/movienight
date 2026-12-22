@@ -16,7 +16,7 @@ import { go, GROUP_EVENT } from '../state.js';
 import { h, fill, icon, poster, hueOf, errorBox, toast, announce, quoted } from '../dom.js';
 import { TV } from '../tvnav.js';
 import { mountTv } from './completetv.js';
-import { seerrEnabled, requestBadges } from '../seerr.js';
+import { seerrEnabled, requestBadges, missingToRequest, requestFilms } from '../seerr.js';
 import { t } from '../i18n.js';
 import { groupReason } from '../labels.js';
 
@@ -77,6 +77,24 @@ function progress(g) {
     h('span', { class: 'cprog__label' },
       h('strong', { text: String(g.seen) }), t('complete.progress.of', { total: g.total }),
       g.available ? h('span', { class: 'cprog__avail', text: ` · ${t('complete.progress.avail', { n: g.available })}` }) : null));
+}
+
+// "Request missing": a small confirm dialog (a native <dialog>, closed with Cancel, Escape or the confirm button).
+// Resolves true only on the confirm button.
+function confirmRequest(n, name) {
+  return new Promise((resolve) => {
+    const title = `complete-req-${Math.random().toString(36).slice(2, 8)}`;
+    const dlg = h('dialog', { class: 'confirm', 'aria-labelledby': title },
+      h('form', { method: 'dialog', class: 'confirm__body' },
+        h('h2', { id: title, class: 'confirm__title', text: t('complete.requestMissing.confirm.title', { n }) }),
+        h('p', { class: 'confirm__text', text: t('complete.requestMissing.confirm.text', { n, name }) }),
+        h('div', { class: 'confirm__actions' },
+          h('button', { type: 'submit', value: 'cancel', class: 'btn btn--ghost', text: t('common.cancel') }),
+          h('button', { type: 'submit', value: 'ok', class: 'btn btn--primary', text: t('complete.requestMissing.confirm.ok', { n }) }))));
+    document.body.append(dlg);
+    dlg.addEventListener('close', () => { resolve(dlg.returnValue === 'ok'); dlg.remove(); }, { once: true });
+    dlg.showModal();
+  });
 }
 
 const STATE_LABEL = { available: t('complete.state.available'), seen: t('complete.state.seen'), missing: t('complete.state.missing') };
@@ -215,6 +233,7 @@ function mountList(root, toggle, group = null) {
   const expanded = new Set(); // keys shown in full ("Show all"), kept across reloads
   const observers = new Set();
   let renders = []; // each card's tile layout, run at once on paint so heights are final before scrolling to a group
+  let requestPaints = []; // each card's "Request missing" button, once Seerr has said which films it would add
   let anchorKey = null; // the group whose film was opened last: kept in view when a mark re-sorts the list
   let anchor = null; // { key, top, y, at } taken before a refresh after a mark
   let anchorPending = false; // restore it once that refresh paints
@@ -276,6 +295,21 @@ function mountList(root, toggle, group = null) {
 
     const person = PEOPLE.has(g.kind);
 
+    // "Request missing (N)": the films a request would add (not in the library, unseen, not requested in Seerr).
+    // Shown only with Seerr connected and N > 0; the confirm asks first, then the groups are read again.
+    let missing = [];
+    const reqBtn = h('button', { type: 'button', class: 'cgroup__req', hidden: true, onclick: () => askRequest(g, missing, reqBtn) });
+    requestPaints.push(async () => {
+      if (!seerrEnabled()) return;
+      const films = await missingToRequest(g.films);
+      if (!reqBtn.isConnected) return;
+      missing = films;
+      reqBtn.hidden = !films.length;
+      reqBtn.textContent = t('complete.requestMissing', { n: films.length });
+      reqBtn.setAttribute('aria-label', t('complete.requestMissing.aria', { n: films.length, name: g.name }));
+      reqBtn.title = t('complete.requestMissing.aria', { n: films.length, name: g.name });
+    });
+
     grid.addEventListener('click', () => { anchorKey = g.key; });
 
     const ro = new ResizeObserver(() => render());
@@ -292,11 +326,20 @@ function mountList(root, toggle, group = null) {
             h('h2', { class: 'cgroup__name', text: g.name }))
           : h('h2', { class: 'cgroup__name', text: g.name }),
         groupReason(g) ? h('span', { class: 'cgroup__why', text: groupReason(g), title: groupReason(g), 'aria-label': groupReason(g) }) : null,
+        reqBtn,
         h('button', { type: 'button', class: 'cgroup__hide', 'aria-label': t('complete.hide.aria', { name: g.name }), title: t('complete.hide'), onclick: () => hide(g, li) }, icon('close'))),
       progress(g),
       grid,
       h('div', { class: 'cgroup__foot' }, moreBtn));
     return li;
+  }
+
+  async function askRequest(g, films, btn) {
+    if (!films.length || !(await confirmRequest(films.length, g.name))) return;
+    btn.disabled = true;
+    const asked = await requestFilms(films);
+    btn.disabled = false;
+    if (asked && alive) load();
   }
 
   function row(g, { action } = {}) {
@@ -340,8 +383,10 @@ function mountList(root, toggle, group = null) {
     disconnect();
     const groups = data.groups;
     renders = [];
+    requestPaints = [];
     fill(list, groups.map(card));
     for (const r of renders) r();
+    for (const r of requestPaints) r();
     if (!groups.length) {
       const any = data.completed.length || data.hidden_count;
       fill(status, h('div', { class: 'state' },

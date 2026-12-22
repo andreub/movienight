@@ -39,7 +39,7 @@ network.
 - 🎞️ **Plex or Jellyfin**: one media server at a time; Plex PIN login, Jellyfin user and password from the environment, or the token of a Quick Connect sign-in.
 - 👍 **Votes and "seen it" marks**: teach the recommender about films you never rated; optionally pushed back as played on the media server.
 - 🧩 **Completionist**: sagas, franchises, series, canonical lists (Oscars Best Picture, Sight and Sound 2022), directors and actors, with what is left to watch.
-- 🙋 **Seerr requests** (optional): request missing films through Overseerr or Jellyseerr with your own account.
+- 🙋 **Seerr requests** (optional): request missing films through Overseerr or Jellyseerr with your own account, one by one or all the missing films of a Completionist group at once.
 - 📺 **Play on your TV**: Google Cast to Chromecasts and Android TVs (Plex), or any open Jellyfin app (Jellyfin).
 - 🤖 **Android TV app**: a separate app loads this UI; D-pad navigation built in.
 - 💬 **AI chat** (optional): ask for "something like..." and get films from your library (Anthropic or any OpenAI-compatible endpoint).
@@ -357,6 +357,11 @@ exception is the canonical lists, which ship with the app.
     then a quiet chip: *Requested* (pending or approved in Seerr) or *Available soon* (Seerr has it; it appears in
     the library after the next sync). Missing posters on Complete (List and Screen) carry the same state as a small
     badge. Users who have not connected see none of this.
+  - Each Completionist group (sagas, filmographies, lists, directors, actors) with films still to get shows
+    **Request missing (N)** next to Hide, when Seerr is connected and N > 0. N counts the films not seen, not in the
+    library and not requested or available in Seerr. A confirm dialog comes first; then MovieNight asks Seerr for
+    those films as the user, one by one, and reloads the group. Films already requested or available are skipped;
+    an expired session or an account that may not request stops the run (the rest are not sent).
   - States come from one paged read of `GET /media?take=100&skip=N&filter=all` (films only; Seerr status 2–3 =
     requested, 4–5 = available), cached per user for an hour and dropped after a request, connect or disconnect.
     A request is `POST /request` (`{"mediaType": "movie", "mediaId": <tmdb>}`); one already requested (409)
@@ -367,8 +372,13 @@ exception is the canonical lists, which ship with the app.
     Jellyfin `{"id", "code", "url"}` then `GET /api/seerr/connect/{id}` → `{"status": "pending"}` or
     `{"status": "connected", "name"}`; `DELETE /api/seerr/session` disconnects;
     `GET /api/seerr/statuses?tmdb=1,2,3` → `{"statuses": {"1": "requested"}}` (`none`, `requested`,
-    `available`); `POST /api/seerr/request/{tmdb_id}` → `{"status": ...}`. 409 = not connected or the session
-    expired (Reconnect), 403 = the Seerr account may not request films, 502/504 = Seerr unreachable.
+    `available`); `POST /api/seerr/request/{tmdb_id}` → `{"status": ...}`; `POST /api/seerr/requests` with
+    `{"tmdb_ids": [603, 604, ...]}` (1 to 100 integers, duplicates dropped; larger lists are sent in parts by the
+    app) → `{"results": [{"tmdb_id", "result", "status"?, "code"?}], "stopped": null | code}`, where `result` is
+    `requested`, `skipped_already_requested`, `skipped_available`, `error` or `not_attempted`. The statuses are read
+    first (one read, as above), so nothing is sent to Seerr when that fails. 409 = not connected or the session
+    expired (Reconnect), 403 = the Seerr account may not request films, 502/504 = Seerr unreachable. A 401 or 403
+    from Seerr on one film stops the run: that film is an `error` and the rest `not_attempted`.
   - PINs live in memory for 10 minutes and only complete for the user who started them. With login off
     (`MOVIENIGHT_LOGIN=none`) there is a single, local user.
   - With the variable unset nothing shows, `/api/seerr/status` answers `{"enabled": false}`, every other

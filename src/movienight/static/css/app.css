@@ -1078,6 +1078,23 @@ main > .complete { max-width: 1040px; }
 }
 .cgroup__hide:hover { opacity: 1; background: rgb(255 255 255 / .06); color: var(--paper); }
 .cgroup__hide .icon { width: 18px; height: 18px; }
+/* "Request missing (N)" next to Hide: a compact pill, like the "Show all" one */
+.cgroup__req {
+  align-self: flex-start; margin: -2px 0 0 auto; flex: none; min-height: 32px; padding: 0 12px; border-radius: 999px;
+  border: 1px solid var(--line); background: rgb(255 255 255 / .05); color: var(--paper); font-size: .8125rem;
+  white-space: nowrap;
+}
+.cgroup__req:hover:not(:disabled) { background: rgb(255 255 255 / .1); }
+.cgroup__req:disabled { opacity: .6; cursor: progress; }
+
+/* the confirm of a bulk request: a small centred dialog */
+.confirm { width: min(420px, calc(100% - 32px)); padding: 0; border: 1px solid var(--line); border-radius: var(--r-l);
+  background: var(--ink-2); color: var(--paper); }
+.confirm::backdrop { background: rgb(10 7 22 / .7); backdrop-filter: blur(3px); }
+.confirm__body { display: grid; gap: 12px; padding: 22px; margin: 0; }
+.confirm__title { margin: 0; font: 800 1.25rem/1.2 var(--font-display); }
+.confirm__text { margin: 0; color: var(--muted); font-size: .9375rem; }
+.confirm__actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 
 .cprog { display: flex; align-items: center; gap: 12px; }
 .cprog__bar { flex: 1; height: 6px; border-radius: 999px; background: var(--ink-3); overflow: hidden; }
