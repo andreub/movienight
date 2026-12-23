@@ -25,8 +25,8 @@ def put_mark(client, key, at="2026-01-01T00:00:00Z", vote=None, seen=True):
             c.execute("INSERT OR REPLACE INTO votes(key, vote, updated_at) VALUES(?,?,?)", (key, vote, at))
 
 
-def export(client, all_=False):
-    return client.get("/api/letterboxd/export.csv", params={"all": "1"} if all_ else None)
+def export(client, all_=False, **settings):
+    return client.post("/api/letterboxd/export", json={"all": all_, **settings})
 
 
 # ---- settings
@@ -125,7 +125,7 @@ def test_incremental_exports(client):
     assert last and last > "2026-01-01"
     assert export(client).status_code == 404                     # nothing new
     assert export(client).json()["code"] == "lbExport.empty"
-    put_mark(client, "tmdb:112", at="2099-01-01T00:00:00Z")      # after the export
+    put_mark(client, "tmdb:112", at="2020-01-01T00:00:00Z")      # an older time (made during the export, say): still new
     assert [r[0] for r in rows_of(export(client).content)[1:]] == ["112"]
     assert [r[0] for r in rows_of(export(client, all_=True).content)[1:]] == ["111", "112"]
     summary = client.get("/api/letterboxd/export-settings", params={"all": "1"}).json()["summary"]
@@ -138,6 +138,49 @@ def test_film_watched_on_letterboxd_is_left_out_even_with_all(client):
         c.execute("INSERT INTO lb_films(name,year,norm_title,tmdb_id,resolve_state,watched) "
                   "VALUES('Crime Two',2016,'crime two',111,1,1)")
     assert export(client, all_=True).status_code == 404
+
+
+def test_get_never_exports(client):
+    put_mark(client, "tmdb:111")
+    assert client.get("/api/letterboxd/export").status_code == 405
+    assert client.get("/api/letterboxd/export.csv").status_code in (404, 405)
+    assert [r[0] for r in rows_of(export(client).content)[1:]] == ["111"]     # still pending
+
+
+def test_mark_that_gets_a_tmdb_id_later_is_exported_by_default(client):
+    put_mark(client, "t:old film|1999")
+    put_mark(client, "tmdb:111")
+    assert [r[0] for r in rows_of(export(client).content)[1:]] == ["111"]
+    with db.session(client.cfg.db_path) as c:   # the library now knows its TMDB id: library.py moves the key, same time
+        c.execute("UPDATE seen SET key='tmdb:112' WHERE key='t:old film|1999'")
+    assert [r[0] for r in rows_of(export(client).content)[1:]] == ["112"]
+
+
+def test_rate_mode_resends_a_film_whose_rating_changed(client):
+    put_mark(client, "tmdb:111", vote=1)
+    assert rows_of(export(client).content)[1:] == [["111", "Crime Two", "2016"]]     # watched only
+    assert export(client).status_code == 404
+    client.put("/api/letterboxd/export-settings", json={"mode": "rate"})
+    assert rows_of(export(client).content)[1:] == [["111", "Crime Two", "2016", "4"]]  # now with its rating
+    assert export(client).status_code == 404
+    put_mark(client, "tmdb:111", vote=2)
+    assert rows_of(export(client).content)[1:] == [["111", "Crime Two", "2016", "4.5"]]
+
+
+def test_export_uses_the_settings_the_page_shows(client):
+    client.put("/api/letterboxd/export-settings", json={"mode": "rate"})   # saved elsewhere meanwhile
+    put_mark(client, "tmdb:111", vote=2)
+    rows = rows_of(export(client, mode="watched").content)
+    assert rows == [["tmdbID", "Title", "Year"], ["111", "Crime Two", "2016"]]
+    assert client.get("/api/letterboxd/export-settings").json()["mode"] == "rate"   # not saved by the export
+    assert export(client, love=4.3).status_code == 422
+
+
+def test_settings_patches_keep_each_other(client):
+    client.put("/api/letterboxd/export-settings", json={"love": 5})
+    client.put("/api/letterboxd/export-settings", json={"up": 3})
+    got = client.get("/api/letterboxd/export-settings").json()
+    assert (got["love"], got["up"]) == (5.0, 3.0)
 
 
 def test_empty_export_is_404_and_keeps_last_export(client):

@@ -534,6 +534,7 @@
  "setup.lbx.includeAll": "Incluir películas de exportaciones anteriores",
  "setup.lbx.download": "Descargar archivo para Letterboxd",
  "setup.lbx.downloaded": "Archivo descargado. Súbelo en letterboxd.com/import.",
+ "setup.lbx.downloadedZip": "Descargado un ZIP: la lista pasaba del límite de 1 MB de Letterboxd. Descomprímelo y sube cada CSV en letterboxd.com/import.",
  "setup.lbx.counts": {
   "one": "{num} película por enviar.",
   "other": "{num} películas por enviar."
@@ -542,7 +543,7 @@
   "one": "{num} película por enviar, {ratings} con nota.",
   "other": "{num} películas por enviar, {ratings} con nota."
  },
- "setup.lbx.none": "Nada que enviar: Letterboxd ya tiene todas las películas que marcaste aquí.",
+ "setup.lbx.none": "Nada que enviar.",
  "setup.lbx.noneNew": "Nada nuevo desde tu última exportación.",
  "setup.lbx.skipped": {
   "one": "{num} película omitida: no tiene id de TMDB y Letterboxd no puede identificarla.",

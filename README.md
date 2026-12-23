@@ -223,18 +223,26 @@ Letterboxd doesn't have as watched.
 - **Only mark watched** (default) or **Also rate them**: in rate mode you pick the stars for each verdict
   (❤ 4.5, 👍 4 and 👎 no rating by default; any 0.5 to 5, or no rating). These ratings are made up from
   your verdicts, so this mode is opt-in. A film Letterboxd already has a rating for never gets one from here.
-- **Incremental**: each download only has the films marked since the previous one. Tick **Include films
-  from earlier exports** for every film Letterboxd still doesn't have (useful when a file was downloaded
-  but never uploaded).
+- **Incremental**: each download only has the films not sent in an earlier file (in rate mode, also films
+  whose rating changed). The app records which films each file had, so a mark made while a file was being
+  built, or one that only gets its TMDB id later, still goes in the next file. Tick **Include films from
+  earlier exports** for every film Letterboxd still doesn't have (useful when a file was downloaded but
+  never uploaded).
 - Matching is by TMDB id only. Marks of library films without one are left out, and the step says how many.
-- Over Letterboxd's 1 MB limit the download is a ZIP of several CSVs, each with the header.
+- Over Letterboxd's 1 MB limit the download is a ZIP of several CSVs, each with the header: unzip it and
+  upload each CSV.
+- "Letterboxd already has it" is judged from the Letterboxd data imported here, merged over every import.
+  If you switched to another Letterboxd account, films only the old one had stay left out, and an existing
+  rating is only known if it was in an import.
 - **On Letterboxd**: check the import preview before you confirm, because an import can't be undone.
   Afterwards, import your Letterboxd export here again: those films become watched on Letterboxd, so they
   leave the export (and stay seen here through Letterboxd).
 - API: `GET /api/letterboxd/export-settings[?all=1]` → `{"mode": "watched" | "rate", "love", "up", "down",
   "summary": {"films", "ratings", "skipped_no_tmdb", "last_export"}}`; `PUT` takes any of those settings
-  (stars 0.5 to 5 in half steps or `null`, else 422) and answers the same; `GET /api/letterboxd/export.csv[?all=1]`
-  downloads the file (404 `lbExport.empty` when there is nothing to send) and records the export time.
+  (stars 0.5 to 5 in half steps or `null`, else 422) and answers the same. `POST /api/letterboxd/export` with
+  `{"all": false, "mode", "love", "up", "down"}` (the settings to build it with; left out = the stored ones, never
+  saved) answers the file (404 `lbExport.empty` when there is nothing to send) and records the films it had.
+  It is a POST so that a cross-site link can't mark films as sent.
 
 </details>
 

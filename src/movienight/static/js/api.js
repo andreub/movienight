@@ -152,13 +152,18 @@ export const api = {
   // films from earlier exports too.
   lbExportSettings: (all) => request('GET', '/api/letterboxd/export-settings', { params: { all: all ? 1 : null } }),
   saveLbExportSettings: (s, all) => request('PUT', '/api/letterboxd/export-settings', { json: s, params: { all: all ? 1 : null } }),
-  // The CSV (or a ZIP of parts) as {blob, filename}; fetched rather than linked so "nothing new" (404) is a toast,
-  // not a page of JSON. Downloading it counts as an export: the next one only has films marked after it.
-  lbExport: async (all) => {
+  // The CSV (or a ZIP of parts) as {blob, filename}, built with `settings` (the mode and stars the page shows).
+  // A POST, fetched rather than linked: "nothing new" (404) is a toast, not a page of JSON, and the films in the
+  // file are recorded as sent, so the next default export leaves them out.
+  lbExport: async (all, settings = {}) => {
     if (MOCK) throw new ApiError(404, errorText({ code: 'lbExport.empty' }), 'lbExport.empty');
     let res;
     try {
-      res = await fetch(`/api/letterboxd/export.csv${all ? '?all=1' : ''}`, { headers: { 'X-MovieNight-Lang': lang } });
+      res = await fetch('/api/letterboxd/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-MovieNight-Lang': lang },
+        body: JSON.stringify({ ...settings, all: Boolean(all) }),
+      });
     } catch {
       throw new ApiError(0, t('error.offline'));
     }

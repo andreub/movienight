@@ -202,6 +202,7 @@ function lbExportBlock() {
   let settings = null;
   let all = false;
   let lastKey = '';
+  let gen = 0; // the newest settings/summary request: an older answer (another `all`) must not repaint over it
   const starText = (n) => t('setup.lbx.stars', { n, num: n.toLocaleString(lang) });
 
   const modes = ['watched', 'rate'].map((id) => h('label', { class: 'seg__item' },
@@ -249,24 +250,39 @@ function lbExportBlock() {
   }
 
   async function load() {
-    try { paint(await api.lbExportSettings(all)); } catch { /* the step still works without the counts */ }
+    const mine = ++gen;
+    try {
+      const st = await api.lbExportSettings(all);
+      if (mine === gen) paint(st);
+    } catch {
+      // no counts: keep the step usable, the server answers "nothing new" itself if so
+      if (mine === gen) download.disabled = false;
+    }
   }
 
   async function save(patch) {
-    try { paint(await api.saveLbExportSettings(patch, all)); } catch (err) { toast(err.detail || t('error.save')); if (settings) paint(settings); }
+    const mine = ++gen;
+    try {
+      const st = await api.saveLbExportSettings(patch, all);
+      if (mine === gen) paint(st);
+    } catch (err) {
+      toast(err.detail || t('error.save'));
+      if (mine === gen && settings) paint(settings);
+    }
   }
 
   async function run() {
     download.disabled = true;
     try {
-      const { blob, filename } = await api.lbExport(all);
+      const shown = settings ? { mode: settings.mode, love: settings.love, up: settings.up, down: settings.down } : {};
+      const { blob, filename } = await api.lbExport(all, shown);
       const url = URL.createObjectURL(blob);
       const a = h('a', { href: url, download: filename, hidden: true });
       document.body.append(a);
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10000);
-      toast(t('setup.lbx.downloaded'), { timeout: 8000 });
+      toast(t(/\.zip$/i.test(filename) ? 'setup.lbx.downloadedZip' : 'setup.lbx.downloaded'), { timeout: 8000 });
     } catch (err) { toast(err.detail || t('error.save')); }
     await load();
   }

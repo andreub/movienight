@@ -297,6 +297,16 @@ MIGRATIONS = [
         WHERE ABS(CAST(substr(json_extract(d.json,'$.release_date'),1,4) AS INTEGER) - f.year) > 1
           AND json_extract(d.json,'$.release_date') GLOB '[0-9][0-9][0-9][0-9]*');
     """,
+    # 21: seen marks sent to Letterboxd in a CSV (lbexport): one row per film actually written to a file, with the
+    # rating it carried (NULL = none). A default export takes the films not here yet (or, in rate mode, whose
+    # rating changed), so a mark made during an export, or keyed by TMDB id only later, still goes next time.
+    """
+    CREATE TABLE IF NOT EXISTS lb_exported (
+        key TEXT PRIMARY KEY,           -- tmdb:<id>
+        rating REAL,
+        exported_at TEXT NOT NULL
+    );
+    """,
 ]
 
 # meta keys that belong to one media server type: removed when the app switches to the other one

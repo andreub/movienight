@@ -134,6 +134,12 @@ class ExportSettings(BaseModel):
     down: Star = None
 
 
+class ExportBody(ExportSettings):
+    """A CSV export: `all` takes films sent before too; the settings fields are the ones the page shows, so the file
+    is what the user chose there even if another tab saved others meanwhile (fields left out: the stored ones)."""
+    all: bool = Field(default=False, strict=True)
+
+
 class UserBody(BaseModel):
     username: str = Field(min_length=1, max_length=60, pattern=r"^[A-Za-z0-9_-]+$")
 
@@ -982,16 +988,20 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
             lbexport.save_settings(c, {k: getattr(body, k) for k in body.model_fields_set})
             return _lb_export_state(c, all_)
 
-    @app.get("/api/letterboxd/export.csv")
-    def lb_export_csv(all_: Annotated[bool, Query(alias="all")] = False):
-        """The films marked seen here that Letterboxd does not have as watched (only those marked since the last
-        export, unless all=1). One CSV, or a ZIP of parts when it would pass Letterboxd's 1 MB limit."""
+    @app.post("/api/letterboxd/export")
+    def lb_export(body: ExportBody | None = None):
+        """The films marked seen here that Letterboxd does not have as watched (only those not sent in an earlier
+        file, unless all). One CSV, or a ZIP of parts when it would pass Letterboxd's 1 MB limit. A POST, not a GET:
+        it records what was sent, and a cross-site link or navigation must not be able to do that."""
+        body = body or ExportBody()
         with db.session(cfg.db_path) as c:
-            rows, _ = lbexport.candidates(c, lbexport.since_for(c, all_))
-            parts = lbexport.build_csv(rows, lbexport.load_settings(c))
+            c.execute("BEGIN IMMEDIATE")        # what is selected is exactly what gets recorded as sent
+            settings = lbexport.merged(c, {k: getattr(body, k) for k in body.model_fields_set if k != "all"})
+            rows, _ = lbexport.candidates(c, settings, incremental=not body.all)
+            parts = lbexport.build_csv(rows, settings)
             if not parts:
                 raise Problem(404, "lbExport.empty", "Nothing new to export to Letterboxd")
-            db.set_meta(c, lbexport.LAST_EXPORT, now_iso())
+            lbexport.record(c, rows, settings)
         if len(parts) == 1:
             return Response(parts[0], media_type="text/csv; charset=utf-8",
                             headers={"Content-Disposition": "attachment; filename=movienight-letterboxd.csv"})
