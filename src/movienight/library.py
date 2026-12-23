@@ -516,6 +516,7 @@ def movie_json(c: rec.Cand, st: State, dismissed: dict, with_reasons: bool = Tru
         "reasons": rec.reasons_for(c, st.profile, server=st.server_label, title_of=texts.title) if with_reasons else [],
         "on_watchlist": c.on_watchlist,
         "watched": c.watched,
+        "lb_watched": c.lb_watched,
         "seen_here": c.seen_here,
         "my_rating": c.my_rating,
         "liked": c.liked,

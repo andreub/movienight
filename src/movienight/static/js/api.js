@@ -148,6 +148,28 @@ export const api = {
     form.append('file', file);
     return request('POST', '/api/letterboxd/import', { form });
   },
+  // Seen marks to Letterboxd (a CSV for letterboxd.com/import): {mode, love, up, down, summary}; `all` counts
+  // films from earlier exports too.
+  lbExportSettings: (all) => request('GET', '/api/letterboxd/export-settings', { params: { all: all ? 1 : null } }),
+  saveLbExportSettings: (s, all) => request('PUT', '/api/letterboxd/export-settings', { json: s, params: { all: all ? 1 : null } }),
+  // The CSV (or a ZIP of parts) as {blob, filename}; fetched rather than linked so "nothing new" (404) is a toast,
+  // not a page of JSON. Downloading it counts as an export: the next one only has films marked after it.
+  lbExport: async (all) => {
+    if (MOCK) throw new ApiError(404, errorText({ code: 'lbExport.empty' }), 'lbExport.empty');
+    let res;
+    try {
+      res = await fetch(`/api/letterboxd/export.csv${all ? '?all=1' : ''}`, { headers: { 'X-MovieNight-Lang': lang } });
+    } catch {
+      throw new ApiError(0, t('error.offline'));
+    }
+    if (!res.ok) {
+      const data = await res.json().catch(() => null);
+      sessionEnded(res.status);
+      throw new ApiError(res.status, detailOf(data, res.status), data?.code);
+    }
+    const name = /filename=([^;]+)/.exec(res.headers.get('Content-Disposition') || '')?.[1] || 'movienight-letterboxd.csv';
+    return { blob: await res.blob(), filename: name.trim() };
+  },
 };
 
 let moodsPromise = null;

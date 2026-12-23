@@ -52,6 +52,7 @@
  "apiError.lb.missing": "Primero importa tu historial de Letterboxd.",
  "apiError.lb.notExport": "Esto no parece una exportación de Letterboxd (faltan watched.csv / ratings.csv)",
  "apiError.lb.notZip": "No es un archivo ZIP válido",
+ "apiError.lbExport.empty": "No hay nada nuevo que exportar a Letterboxd",
  "apiError.movie.notFound": "No se encuentra la peli",
  "apiError.pick.none": "No hay nada que encaje con estos filtros",
  "apiError.play.noPlayer": "No se encuentra el reproductor",
@@ -516,6 +517,40 @@
  "setup.lb.userHelp": "Sirve para recoger automáticamente las entradas nuevas de tu diario desde tu feed RSS público.",
  "setup.lb.watched": "Vistas",
  "setup.lb.watchlist": "Mi lista",
+ "setup.lbx.title": "Envía tus vistas a Letterboxd",
+ "setup.lbx.desc": "Las películas que marcas como vistas aquí no están en Letterboxd. Descárgalas en un archivo y súbelo al importador de Letterboxd: allí quedan como vistas, sin entradas en el diario.",
+ "setup.lbx.mode": "Qué enviar",
+ "setup.lbx.mode.watched": "Solo marcar vistas",
+ "setup.lbx.mode.rate": "Puntuarlas también",
+ "setup.lbx.love": "Me encantó",
+ "setup.lbx.up": "Me gustó",
+ "setup.lbx.down": "No me gustó",
+ "setup.lbx.noRating": "Sin nota",
+ "setup.lbx.stars": {
+  "one": "{num} estrella",
+  "other": "{num} estrellas"
+ },
+ "setup.lbx.rateWarning": "Estas notas salen de tus valoraciones de aquí, no son estrellas que hayas elegido tú. Una película que ya puntuaste en Letterboxd conserva su nota.",
+ "setup.lbx.includeAll": "Incluir películas de exportaciones anteriores",
+ "setup.lbx.download": "Descargar archivo para Letterboxd",
+ "setup.lbx.downloaded": "Archivo descargado. Súbelo en letterboxd.com/import.",
+ "setup.lbx.counts": {
+  "one": "{num} película por enviar.",
+  "other": "{num} películas por enviar."
+ },
+ "setup.lbx.countsRated": {
+  "one": "{num} película por enviar, {ratings} con nota.",
+  "other": "{num} películas por enviar, {ratings} con nota."
+ },
+ "setup.lbx.none": "Nada que enviar: Letterboxd ya tiene todas las películas que marcaste aquí.",
+ "setup.lbx.noneNew": "Nada nuevo desde tu última exportación.",
+ "setup.lbx.skipped": {
+  "one": "{num} película omitida: no tiene id de TMDB y Letterboxd no puede identificarla.",
+  "other": "{num} películas omitidas: no tienen id de TMDB y Letterboxd no puede identificarlas."
+ },
+ "setup.lbx.lastExport": "Última exportación {ago}.",
+ "setup.lbx.importHelp": "Después súbelo en ",
+ "setup.lbx.importHelpEnd": ". Revisa la vista previa antes de confirmar: una importación no se puede deshacer. Si luego vuelves a importar aquí tu exportación de Letterboxd, esas películas salen de esta lista.",
  "setup.lede": "Tus fuentes y la sincronización. Lo que cambies aquí se refleja en tus propuestas tras la próxima sincronización.",
  "setup.lede.new.jellyfin": "Conecta tu historial de Letterboxd y tu servidor de Jellyfin. MovieNight ordenará lo que puedes ver ahora mismo según lo bien que encaje con tus gustos.",
  "setup.lede.new.plex": "Conecta tu historial de Letterboxd y tus servidores de Plex. MovieNight ordenará lo que puedes ver ahora mismo según lo bien que encaje con tus gustos.",
@@ -681,6 +716,7 @@
  "toast.disliked": "No me gustó",
  "toast.dismiss": "Cerrar mensaje",
  "toast.liked": "Me gustó",
+ "toast.openLetterboxd": "Abrir en Letterboxd",
  "tonight.alts": "También valen para esta noche",
  "tonight.announce": "La peli de esta noche: {title}, {n} % de afinidad.",
  "tonight.details": "Detalles",

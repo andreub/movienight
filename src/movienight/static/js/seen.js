@@ -5,6 +5,19 @@ import { h, icon, toast } from './dom.js';
 import { seenMsg, unseenMsg } from './messages.js';
 import { voteOf, announceVote, rememberVote, LOVE } from './vote.js';
 import { t } from './i18n.js';
+import { TV } from './tvnav.js';
+
+// "Open in Letterboxd" for the toast of a new seen mark: the film's page there, to log it by hand (nothing is
+// written to Letterboxd from here; Setup's CSV export does it in bulk). Only for films with a TMDB id that
+// Letterboxd does not have as watched, and not in the TV app, which has no browser to open it in.
+// Returns a toast `extra` (or null); `also` is another extra to show beside it (Tonight's quick votes).
+export function lbLinkExtra(m, also = null) {
+  const wanted = !TV && m?.letterboxd_url && !m.lb_watched && !m.seen_via?.includes('letterboxd');
+  if (!wanted) return also;
+  return (close) => h('div', { class: 'toast__extras' }, also ? also(close) : null,
+    h('a', { class: 'toast__link', href: m.letterboxd_url, target: '_blank', rel: 'noopener', onclick: close },
+      t('toast.openLetterboxd'), icon('external', 'icon--end')));
+}
 
 // The four "seen it" verdicts ("Seen these?", Complete's film panel): value = the vote stored with the mark.
 export const OUTCOMES = [
@@ -84,8 +97,10 @@ export function seenToggle(movie) {
       const next = !seen;
       if (!(await setSeen(movie, next, 'card'))) return;
       // The card only dims, so say what happened (and offer the way back) instead of staying silent.
+      const extra = next ? lbLinkExtra(movie) : null;
       toast(next ? seenMsg(movie) : unseenMsg(movie), {
-        timeout: 4000,
+        timeout: extra ? 6000 : 4000,
+        extra,
         action: { label: t('common.undo'), run: () => setSeen(movie, !next, 'undo') },
       });
     },

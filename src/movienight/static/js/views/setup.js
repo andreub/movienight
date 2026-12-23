@@ -8,6 +8,7 @@ import { errorText } from '../labels.js';
 export const title = t('tab.setup');
 
 const LETTERBOXD_EXPORT = 'https://letterboxd.com/settings/data/';
+const LETTERBOXD_IMPORT = 'https://letterboxd.com/import/';
 const PIN_INTERVAL = 2000;
 const PIN_TIMEOUT = 5 * 60 * 1000;
 
@@ -144,6 +145,8 @@ function letterboxdStep() {
       h('p', { class: 'field__label', text: t('setup.lb.import') }),
       file, drop,
       h('p', { class: 'help' }, t('setup.lb.download'), h('a', { href: LETTERBOXD_EXPORT, target: '_blank', rel: 'noopener', text: t('setup.lb.settings') }), t('setup.lb.downloadEnd'))));
+  const exporter = lbExportBlock();
+  s.content.append(exporter.el);
 
   async function saveUser(e) {
     e.preventDefault();
@@ -185,6 +188,97 @@ function letterboxdStep() {
           h('p', { class: 'help', text: t('setup.lastUpdated', { ago: ago(l.last_sync) }) }))
         : '');
       if (!dirty && document.activeElement !== input) input.value = l.username || '';
+      exporter.refresh(l);
+    },
+  };
+}
+
+// Seen marks to Letterboxd: a CSV for letterboxd.com/import with the films marked here that Letterboxd does not have
+// as watched. No WatchedDate column, so Letterboxd adds no diary entries. Ratings only in "rate" mode (opt-in).
+const STARS = [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
+const VERDICTS = [['love', 'heart', 'setup.lbx.love'], ['up', 'thumbup', 'setup.lbx.up'], ['down', 'thumbdown', 'setup.lbx.down']];
+
+function lbExportBlock() {
+  let settings = null;
+  let all = false;
+  let lastKey = '';
+  const starText = (n) => t('setup.lbx.stars', { n, num: n.toLocaleString(lang) });
+
+  const modes = ['watched', 'rate'].map((id) => h('label', { class: 'seg__item' },
+    h('input', { type: 'radio', name: 'lbx-mode', value: id, class: 'seg__input', onchange: () => save({ mode: id }) }),
+    h('span', { text: t(`setup.lbx.mode.${id}`) })));
+  const mode = h('fieldset', { class: 'seg seg--small lbx__mode' }, h('legend', { class: 'sr-only', text: t('setup.lbx.mode') }), modes);
+
+  const selects = {};
+  const ratings = h('div', { class: 'lbx__ratings', hidden: true }, VERDICTS.map(([key, name, label]) => {
+    const sel = h('select', { class: 'input input--select', id: `lbx-${key}`, onchange: () => save({ [key]: sel.value === '' ? null : Number(sel.value) }) },
+      h('option', { value: '', text: t('setup.lbx.noRating') }),
+      STARS.map((n) => h('option', { value: String(n), text: starText(n) })));
+    selects[key] = sel;
+    return h('div', { class: 'lbx__rating' },
+      h('label', { class: 'lbx__verdict', for: `lbx-${key}` }, icon(name), h('span', { text: t(label) })), sel);
+  }));
+  const warning = h('p', { class: 'help', hidden: true, text: t('setup.lbx.rateWarning') });
+
+  const allBox = h('input', { type: 'checkbox', id: 'lbx-all', class: 'lbx__check', onchange: () => { all = allBox.checked; load(); } });
+  const countLine = h('p', { class: 'help', 'aria-live': 'polite' });
+  const download = h('button', { class: 'btn btn--ghost', type: 'button', onclick: run }, icon('download'), t('setup.lbx.download'));
+
+  const el = h('div', { class: 'upload lbx' },
+    h('p', { class: 'field__label', text: t('setup.lbx.title') }),
+    h('p', { class: 'help', text: t('setup.lbx.desc') }),
+    mode, ratings, warning,
+    h('label', { class: 'lbx__all', for: 'lbx-all' }, allBox, h('span', { text: t('setup.lbx.includeAll') })),
+    countLine, download,
+    h('p', { class: 'help' }, t('setup.lbx.importHelp'), h('a', { href: LETTERBOXD_IMPORT, target: '_blank', rel: 'noopener', text: 'letterboxd.com/import' }), t('setup.lbx.importHelpEnd')));
+
+  function paint(st) {
+    settings = st;
+    for (const m of modes) m.querySelector('input').checked = m.querySelector('input').value === st.mode;
+    const rate = st.mode === 'rate';
+    ratings.hidden = !rate;
+    warning.hidden = !rate;
+    for (const [key] of VERDICTS) selects[key].value = st[key] == null ? '' : String(st[key]);
+    const sm = st.summary || {};
+    fill(countLine,
+      sm.films ? (rate ? t('setup.lbx.countsRated', { n: sm.films, num: num(sm.films), ratings: num(sm.ratings) }) : t('setup.lbx.counts', { n: sm.films, num: num(sm.films) }))
+        : t(all ? 'setup.lbx.none' : 'setup.lbx.noneNew'),
+      sm.skipped_no_tmdb ? ` ${t('setup.lbx.skipped', { n: sm.skipped_no_tmdb, num: num(sm.skipped_no_tmdb) })}` : '',
+      sm.last_export ? ` ${t('setup.lbx.lastExport', { ago: ago(sm.last_export) })}` : '');
+    download.disabled = !sm.films;
+  }
+
+  async function load() {
+    try { paint(await api.lbExportSettings(all)); } catch { /* the step still works without the counts */ }
+  }
+
+  async function save(patch) {
+    try { paint(await api.saveLbExportSettings(patch, all)); } catch (err) { toast(err.detail || t('error.save')); if (settings) paint(settings); }
+  }
+
+  async function run() {
+    download.disabled = true;
+    try {
+      const { blob, filename } = await api.lbExport(all);
+      const url = URL.createObjectURL(blob);
+      const a = h('a', { href: url, download: filename, hidden: true });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      toast(t('setup.lbx.downloaded'), { timeout: 8000 });
+    } catch (err) { toast(err.detail || t('error.save')); }
+    await load();
+  }
+
+  return {
+    el,
+    // Letterboxd's counts changed (an import, an RSS sync): films it now has as watched leave the export.
+    refresh(l) {
+      const key = `${l.watched || 0}|${l.last_sync || ''}`;
+      if (key === lastKey) return;
+      lastKey = key;
+      load();
     },
   };
 }
