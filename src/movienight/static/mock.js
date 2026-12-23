@@ -528,7 +528,7 @@ function sagaFilm(id) {
       : `Part of ${g.name}. A chapter that picks up where the last one left off, with old friends, new enemies and more at stake.`,
     language: 'en', countries: ['US'], poster_url: null, backdrop_url: null, tmdb_rating: f.vote_average, tmdb_votes: f.vote_count,
     letterboxd_url: `https://letterboxd.com/tmdb/${f.tmdb_id}`, in_library: Boolean(f.movie_id),
-    match: completionMovies.find((m) => m.id === f.movie_id)?.match ?? null, seen: via.length > 0, seen_via: via,
+    match: completionMovies.find((m) => m.id === f.movie_id)?.match ?? 30 + (f.tmdb_id % 60), seen: via.length > 0, seen_via: via,
     can_unmark: via[0] === 'here', pushed: false, my_vote: via[0] === 'here' ? localSeen.get(f.tmdb_id) || null : null,
     my_rating: via[0] === 'letterboxd' ? 4 : null, liked: false,
   };
