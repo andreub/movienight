@@ -25,6 +25,15 @@ The gh token needs the `project` scope (`gh auth refresh -h github.com -s projec
 
 **Outside contributors** (any GitHub account other than `andreub`, e.g. working from a fork): the board belongs to the owner's account and is not visible to you, so `gh project` commands fail with "Could not resolve to a ProjectV2". Skip the board steps (adding items, setting Status, Priority) and do not report it as a failure. Setting the issue Type may also be refused without write access to the repo; skip it then too. Still look for an issue, create one if none exists, and reference it with `Closes #N` in the PR. New issues reach the board through the project's Auto-add workflow, and the maintainer moves them.
 
+### Pull request review
+
+CodeRabbit does not review this repo automatically (it has fewer than 10 stars), so ask for each review. This applies to agents working for `andreub`; outside contributors leave it to the maintainer.
+
+- **When to ask:** once after opening the PR, and once after each push that fixes review feedback, when the addressed threads have a reply and are resolved. Post at most one request per push, and none if you pushed no new code.
+- **How:** `gh pr comment <pr-number> --body "@coderabbitai review"`
+- **In a Kandev task** (the `update_task_change_request_automation_kandev` tool is available): after opening the PR, use it to turn on auto-fix for that PR, so new review comments come back to you. If the PR is not linked to the task yet or the call fails, say so in your summary and continue.
+- **Never** turn on auto-merge or merge the PR yourself: a push to `main` publishes a new image.
+
 ### Issue Type
 
 Every issue must have its Type set: Bug for defects, Task for consistency and polish, Feature for new behaviour. `gh issue create` can't set it, so after creating, run:
