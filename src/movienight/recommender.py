@@ -492,8 +492,11 @@ def score_outside(meta: dict, tmdb_id: int | None, prof: Profile, idf: dict, cid
     w = {**DEFAULT_WEIGHTS, **(weights or {})}
     vals = component_values(features(meta), meta, tmdb_id, lambda t: prof.stats[t], idf,
                             cidx.get(tmdb_id, []) if tmdb_id else [])
-    t = sum(w[k] * v for k, (v, _) in vals.items()) + vote_boost(vote)
-    return to_match(t, on_watchlist, cal)
+    # Same terms, in the same order, as `score_candidates` and `taste`: the watchlist is added and taken out
+    # again because skipping it changes the last bit of the float, which is enough to break a tie in the percentile.
+    lift = W_WATCHLIST if on_watchlist else 0.0
+    raw = sum([w[k] * v for k, (v, _) in vals.items()] + [lift, vote_boost(vote)])
+    return to_match(raw - lift, on_watchlist, cal)
 
 
 # --------------------------------------------------------------------------- reference groups (tags)

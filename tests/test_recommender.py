@@ -399,6 +399,16 @@ def test_score_outside_matches_an_identical_library_film():
     assert got == c.match
 
 
+def test_score_outside_matches_identical_watchlisted_films():
+    """Tied watchlisted films: a last-bit difference in the taste value would jump over the whole tie."""
+    cands = [rec.Cand(i, f"Tied {i}", 2010, i, meta(["Drama"]), on_watchlist=True) for i in range(1, 9)]
+    cands += [rec.Cand(9, "Low", 2010, 9, meta(["Drama"], va=3.0)), rec.Cand(10, "High", 2010, 10, meta(["Drama"], va=9.0))]
+    prof = rec.score_candidates([], cands, now=NOW)
+    idf, cidx, cal = rec.build_idf([], cands), rec.collab_index([], prof), rec.calibration(cands)
+    for c in cands:
+        assert rec.score_outside(c.meta, c.tmdb_id, prof, idf, cidx, cal, on_watchlist=c.on_watchlist) == c.match
+
+
 def test_score_outside_leaves_library_scores_alone():
     hist, cands = world()
     prof = rec.score_candidates(hist, cands, now=NOW)
