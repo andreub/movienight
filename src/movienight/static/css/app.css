@@ -615,6 +615,20 @@ main > .tonight { max-width: none; }
 .inline-form__row { display: flex; gap: 8px; margin-bottom: 6px; }
 .inline-form__row .input { flex: 1; min-width: 0; }
 
+/* Setup: seen marks to Letterboxd (CSV export) */
+.lbx { display: grid; gap: 10px; justify-items: start; }
+.lbx .field__label, .lbx .help { margin: 0; }
+.lbx__ratings { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.lbx__rating { display: grid; gap: 4px; }
+.lbx__verdict { display: inline-flex; align-items: center; gap: 6px; font-size: .875rem; color: var(--muted); }
+.lbx__rating .input { width: auto; min-width: 9.5em; }
+.lbx__all { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.lbx__check { width: 20px; height: 20px; accent-color: var(--bulb); }
+@media (max-width: 479px) {
+  .lbx__ratings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; gap: 8px; }
+  .lbx__rating .input { min-width: 0; width: 100%; }
+}
+
 .drop {
   display: flex; align-items: center; gap: 14px; min-height: 88px; padding: 16px; margin-bottom: 8px;
   border: 2px dashed var(--line); border-radius: var(--r-m); cursor: pointer; transition: border-color .15s, background-color .15s;
@@ -945,6 +959,14 @@ a.toast__action { display: inline-flex; align-items: center; text-decoration: no
 .toast__vote:hover { background: rgb(27 21 48 / .2); }
 .toast__vote .icon { width: 22px; height: 22px; }
 .toast--rich .toast__action { margin-right: 6px; }
+.toast__extras { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-right: auto; }
+.toast__extras .toast__votes { margin-right: 0; }
+/* "Open in Letterboxd": the action's shape, outlined so Undo stays the main button */
+.toast__link {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border: 2px solid var(--ink);
+  border-radius: 8px; color: var(--ink); font-weight: 700; text-decoration: none;
+}
+.toast__link:hover { background: rgb(27 21 48 / .1); }
 
 .detail__seen { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; color: var(--ok); font-weight: 700; }
 .detail__seen .linkbtn { font-weight: 400; }

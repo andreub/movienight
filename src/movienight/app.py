@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import html
+import io
 import json
 import logging
 import os
@@ -10,6 +11,7 @@ import random
 import secrets
 import sys
 import time
+import zipfile
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import partial
@@ -26,7 +28,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictInt
 
-from . import ai_taste, auth, cast, chat, completion, db, i18n, jellyfin, letterboxd as lb, library, plex, queries, seenpush, seerr, servers, tags as lbtags, version
+from . import ai_taste, auth, cast, chat, completion, db, i18n, jellyfin, letterboxd as lb, lbexport, library, plex, queries, seenpush, seerr, servers, tags as lbtags, version
 from .config import Config, login_key
 from .sync import JELLYFIN_SIGN_IN, JELLYFIN_UNSET, SyncManager, history_token, plex_token, tmdb_counts
 from .util import now_iso, safe_error
@@ -109,6 +111,33 @@ class SeerrRequestsBody(BaseModel):
 
 class ServerBody(BaseModel):
     enabled: bool
+
+
+def _star(v):
+    """A Letterboxd rating: 0.5 to 5 in half stars, or None (no rating). A number, not "4.5" or true."""
+    if v is None:
+        return None
+    if type(v) not in (int, float) or not 0.5 <= v <= 5 or (v * 2) != int(v * 2):
+        raise ValueError("a rating is 0.5 to 5 in half stars, or null")
+    return float(v)
+
+
+Star = Annotated[float | None, BeforeValidator(_star)]
+
+
+class ExportSettings(BaseModel):
+    """How seen marks go to Letterboxd's CSV import (lbexport). Fields left out keep their stored value."""
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["watched", "rate"] = "watched"
+    love: Star = None
+    up: Star = None
+    down: Star = None
+
+
+class ExportBody(ExportSettings):
+    """A CSV export: `all` takes films sent before too; the settings fields are the ones the page shows, so the file
+    is what the user chose there even if another tab saved others meanwhile (fields left out: the stored ones)."""
+    all: bool = Field(default=False, strict=True)
 
 
 class UserBody(BaseModel):
@@ -943,6 +972,45 @@ def create_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | 
             db.set_meta(c, "lb_user", body.username)
         sync_mgr().start("letterboxd")
         return {"ok": True}
+
+    # ---- seen marks to Letterboxd (a CSV for letterboxd.com/import, never diary entries; see lbexport.py)
+    def _lb_export_state(c, all_: bool) -> dict:
+        return {**lbexport.load_settings(c), "summary": lbexport.summary(c, all_)}
+
+    @app.get("/api/letterboxd/export-settings")
+    def lb_export_settings(all_: Annotated[bool, Query(alias="all")] = False):
+        with db.session(cfg.db_path) as c:
+            return _lb_export_state(c, all_)
+
+    @app.put("/api/letterboxd/export-settings")
+    def lb_export_settings_save(body: ExportSettings, all_: Annotated[bool, Query(alias="all")] = False):
+        with db.session(cfg.db_path) as c:
+            lbexport.save_settings(c, {k: getattr(body, k) for k in body.model_fields_set})
+            return _lb_export_state(c, all_)
+
+    @app.post("/api/letterboxd/export")
+    def lb_export(body: ExportBody | None = None):
+        """The films marked seen here that Letterboxd does not have as watched (only those not sent in an earlier
+        file, unless all). One CSV, or a ZIP of parts when it would pass Letterboxd's 1 MB limit. A POST, not a GET:
+        it records what was sent, and a cross-site link or navigation must not be able to do that."""
+        body = body or ExportBody()
+        with db.session(cfg.db_path) as c:
+            c.execute("BEGIN IMMEDIATE")        # what is selected is exactly what gets recorded as sent
+            settings = lbexport.merged(c, {k: getattr(body, k) for k in body.model_fields_set if k != "all"})
+            rows, _ = lbexport.candidates(c, settings, incremental=not body.all)
+            parts = lbexport.build_csv(rows, settings)
+            if not parts:
+                raise Problem(404, "lbExport.empty", "Nothing new to export to Letterboxd")
+            lbexport.record(c, rows, settings)
+        if len(parts) == 1:
+            return Response(parts[0], media_type="text/csv; charset=utf-8",
+                            headers={"Content-Disposition": "attachment; filename=movienight-letterboxd.csv"})
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for i, part in enumerate(parts, 1):
+                z.writestr(f"movienight-letterboxd-{i}.csv", part)
+        return Response(buf.getvalue(), media_type="application/zip",
+                        headers={"Content-Disposition": "attachment; filename=movienight-letterboxd.zip"})
 
     # ---- recommendations
     def filters(mood, genre, max_runtime, min_year, max_year, watchlist_only, include_watched,

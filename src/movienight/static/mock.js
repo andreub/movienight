@@ -585,6 +585,13 @@ const ok = (body, status = 200) => ({ status, body });
 const err = (status, detail, code = null, params = {}) => ({ status, body: code ? { detail, code, params } : { detail } });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Seen marks to Letterboxd: settings and the counts the Setup step shows (no CSV in mock mode)
+const lbExport = { mode: 'watched', love: 4.5, up: 4, down: null };
+const lbExportState = (all) => ({
+  ...lbExport,
+  summary: { films: all ? 37 : 12, ratings: lbExport.mode === 'rate' ? (all ? 21 : 7) : 0, skipped_no_tmdb: 2, last_export: null },
+});
+
 export async function handle(method, path, p, body) {
   await wait(path === '/api/status' ? 120 : 350 + Math.random() * 300);
   const route = `${method} ${path.replace(/\/\d+(?=\/|$)/g, '/:id').replace(/^(\/api\/plex\/servers\/)[^/]+$/, '$1:id')}`;
@@ -780,6 +787,11 @@ export async function handle(method, path, p, body) {
     case 'PUT /api/letterboxd/user':
       lbState.username = body.username;
       return ok({ ok: true });
+    case 'GET /api/letterboxd/export-settings':
+      return ok(lbExportState(p.all));
+    case 'PUT /api/letterboxd/export-settings':
+      Object.assign(lbExport, body);
+      return ok(lbExportState(p.all));
     case 'POST /api/letterboxd/import':
       await wait(1200);
       Object.assign(lbState, { watched: 289, rated: 240, liked: 9, watchlist: 118 });

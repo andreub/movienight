@@ -52,6 +52,7 @@
  "apiError.lb.missing": "Import your Letterboxd history first.",
  "apiError.lb.notExport": "This does not look like a Letterboxd export (watched.csv / ratings.csv missing)",
  "apiError.lb.notZip": "Not a valid ZIP file",
+ "apiError.lbExport.empty": "Nothing new to export to Letterboxd",
  "apiError.movie.notFound": "Movie not found",
  "apiError.pick.none": "Nothing matches these filters",
  "apiError.play.noPlayer": "Player not found",
@@ -516,6 +517,41 @@
  "setup.lb.userHelp": "Used to pick up new diary entries automatically from your public RSS feed.",
  "setup.lb.watched": "Watched",
  "setup.lb.watchlist": "Watchlist",
+ "setup.lbx.title": "Send your seen marks to Letterboxd",
+ "setup.lbx.desc": "Films you mark as seen here aren't on Letterboxd. Download them as a file and upload it to Letterboxd's importer: they're marked as watched there, with no diary entries.",
+ "setup.lbx.mode": "What to send",
+ "setup.lbx.mode.watched": "Only mark watched",
+ "setup.lbx.mode.rate": "Also rate them",
+ "setup.lbx.love": "Loved it",
+ "setup.lbx.up": "Liked it",
+ "setup.lbx.down": "Didn't like it",
+ "setup.lbx.noRating": "No rating",
+ "setup.lbx.stars": {
+  "one": "{num} star",
+  "other": "{num} stars"
+ },
+ "setup.lbx.rateWarning": "These ratings are made up from your verdicts here, not stars you chose. A film you already rated on Letterboxd keeps its rating.",
+ "setup.lbx.includeAll": "Include films from earlier exports",
+ "setup.lbx.download": "Download file for Letterboxd",
+ "setup.lbx.downloaded": "File downloaded. Upload it at letterboxd.com/import.",
+ "setup.lbx.downloadedZip": "Downloaded a ZIP: the list was over Letterboxd's 1 MB limit. Unzip it and upload each CSV at letterboxd.com/import.",
+ "setup.lbx.counts": {
+  "one": "{num} film to send.",
+  "other": "{num} films to send."
+ },
+ "setup.lbx.countsRated": {
+  "one": "{num} film to send, {ratings} with a rating.",
+  "other": "{num} films to send, {ratings} with a rating."
+ },
+ "setup.lbx.none": "Nothing to send.",
+ "setup.lbx.noneNew": "Nothing new since your last export.",
+ "setup.lbx.skipped": {
+  "one": "{num} film skipped: it has no TMDB id, so Letterboxd can't match it.",
+  "other": "{num} films skipped: they have no TMDB id, so Letterboxd can't match them."
+ },
+ "setup.lbx.lastExport": "Last export {ago}.",
+ "setup.lbx.importHelp": "Then upload it at ",
+ "setup.lbx.importHelpEnd": ". Check the preview there before you confirm: an import can't be undone. Import your Letterboxd export here again afterwards and those films leave this list.",
  "setup.lede": "Your sources and sync. Changes here update your picks after the next sync.",
  "setup.lede.new.jellyfin": "Connect your Letterboxd history and your Jellyfin server. MovieNight then ranks what you can watch right now by how well it fits your taste.",
  "setup.lede.new.plex": "Connect your Letterboxd history and your Plex servers. MovieNight then ranks what you can watch right now by how well it fits your taste.",
@@ -681,6 +717,7 @@
  "toast.disliked": "I didn't like it",
  "toast.dismiss": "Dismiss message",
  "toast.liked": "I liked it",
+ "toast.openLetterboxd": "Open in Letterboxd",
  "tonight.alts": "Also good tonight",
  "tonight.announce": "Tonight's pick: {title}, {n}% match.",
  "tonight.details": "Details",

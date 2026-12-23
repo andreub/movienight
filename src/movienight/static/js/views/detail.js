@@ -4,7 +4,7 @@ import { api } from '../api.js';
 import { h, icon, poster, hueOf, runtime, stars, matchStub, reasonList, errorBox, toast, num, fixed } from '../dom.js';
 import { playControl } from '../play.js';
 import { voteButtons, setVote, voteOf, LOVE } from '../vote.js';
-import { setSeen, setSeenVote, isSeen, rememberSeen, OUTCOMES } from '../seen.js';
+import { setSeen, setSeenVote, isSeen, rememberSeen, OUTCOMES, lbLinkExtra } from '../seen.js';
 import { parse, href, showGroup } from '../state.js';
 import { serverName } from '../status.js';
 import { TV } from '../tvnav.js';
@@ -102,12 +102,12 @@ const fromComplete = () => parse().view === 'complete';
 
 const announceMarked = (detail) => window.dispatchEvent(new CustomEvent('movienight:marked', { detail }));
 
-function marked(detail, message, action) {
+function marked(detail, message, action, extra = null) {
   announceMarked(detail);
   if (!fromComplete()) return false;
   onRequestClose();
   closeDetail(); // now, not after the route change: a toast shown inside the open dialog would vanish with it
-  if (message) toast(message, action ? { timeout: 6000, action } : undefined);
+  if (message) toast(message, action || extra ? { timeout: 6000, action, extra } : undefined);
   return true;
 }
 
@@ -124,8 +124,10 @@ async function markSeen(m, seen) {
   onRequestClose();
   closeDetail(); // now, not after the route change: a toast shown inside the open dialog would vanish with it
   if (parse().view === 'tonight') return;
+  const extra = lbLinkExtra(m);
   toast(seenMsg(m), {
-    timeout: 3000,
+    timeout: extra ? 6000 : 3000,
+    extra,
     action: { label: t('common.undo'), run: async () => { if (await setSeen(m, false, 'undo')) announceMarked({ id: m.id, seen: false }); } },
   });
 }
@@ -153,8 +155,10 @@ function votesControl(m) {
     closeDetail(); // now, not after the route change: a toast shown inside the open dialog would vanish with it
     if (!markedSeen) { toast(voteMsg(m, vote), { timeout: 3000 }); return; }
     if (parse().view === 'tonight') return; // Tonight shows its own toast for the seen mark
+    const extra = lbLinkExtra(m);
     toast(seenVoteMsg(m, vote), {
-      timeout: 3000,
+      timeout: extra ? 6000 : 3000,
+      extra,
       action: { label: t('common.undo'), run: async () => { if (await setSeenVote(m, false, previousVote, 'undo')) announceMarked({ id: m.id, seen: false }); } },
     });
   };
@@ -265,9 +269,10 @@ async function saveFilm(f, seen, vote, focus) {
   window.dispatchEvent(new CustomEvent('movienight:seen', { detail: { id: `tmdb:${f.tmdb_id}`, tmdb_id: f.tmdb_id, seen, source: 'film' } }));
   const message = !seen ? unseenMsg(f) : !f.seen ? (vote ? seenVoteMsg(f, vote) : seenMsg(f)) : vote ? voteMsg(f, vote) : seenMsg(f);
   const undo = { label: t('common.undo'), run: () => undoFilm(f) };
-  if (marked({ id: `tmdb:${f.tmdb_id}`, tmdb_id: f.tmdb_id, seen }, message, undo)) return;
+  const extra = seen && !f.seen ? lbLinkExtra(f) : null; // a new mark: offer to log it on Letterboxd too
+  if (marked({ id: `tmdb:${f.tmdb_id}`, tmdb_id: f.tmdb_id, seen }, message, undo, extra)) return;
   if (!seen) toast(message);
-  else if (!f.seen) toast(message);
+  else if (!f.seen) toast(message, extra ? { timeout: 6000, extra } : undefined);
   load({ quiet: true, focus });
 }
 

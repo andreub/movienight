@@ -6,7 +6,7 @@ import { go, apiFilters, hasQuickFilters, setFilters, CLEAR_QUICK } from '../sta
 import { endsAt } from '../clock.js';
 import { initialRuntime, rememberRuntime } from '../timecontrol.js';
 import { voteButtons, setVote, voteOf } from '../vote.js';
-import { setSeen, setSeenVote, isSeen } from '../seen.js';
+import { setSeen, setSeenVote, isSeen, lbLinkExtra } from '../seen.js';
 import { partOf } from './detail.js';
 import { serverName } from '../status.js';
 import { seenMsg, seenAskMsg, seenVoteMsg, unseenMsg, voteMsg, hideMsg } from '../messages.js';
@@ -225,7 +225,7 @@ export function mount(root, route) {
     const rated = voted || voteOf(m) !== 0;
     toast(voted ? seenVoteMsg(m, vote) : rated ? seenMsg(m) : seenAskMsg(m), {
       timeout: rated ? 6000 : 8000,
-      extra: rated ? null : quick,
+      extra: lbLinkExtra(m, rated ? null : quick),
       action: {
         label: t('common.undo'),
         run: async () => {
